@@ -530,6 +530,12 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             let mut q = r.inset(11.0, 0.0);
             ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, c.faint);
             q.cut_left(12.0);
+            if matches!(i.glyph, g::MOON | g::HIBERNATE) {
+                let hint = tr("Not available");
+                let width = (ui.p.measure(hint, 11.5, 400) + 2.0).min(q.w * 0.55);
+                ui.right(hint, q.cut_right(width), 11.5, 400, c.faint);
+                q.cut_right(4.0);
+            }
             ui.text(&i.label, q, 13.0, 400, c.faint);
             continue;
         }
