@@ -4,9 +4,11 @@
 > **[Atrium Desktop](https://github.com/wynter-yaxley/atrium-desktop)** (wynter-yaxley and contributors, MIT)
 > for the glass shader and refraction techniques adapted here.
 
-Press <kbd>Win</kbd> to open a centred, macOS-style **Spotlight**. Type to see results with cleaner icons,
-fewer duplicates and maintenance shortcuts filtered out. Three buttons open the clipboard, settings and
-a [power menu](docs/images/spotlight-power.png). Power actions require a separate selection.
+Press <kbd>Win</kbd> to open a centred, macOS-style **Spotlight** while revealing an auto-hidden bar on that
+monitor. Type to see results from installed apps, Desktop subfolders, Windows App Paths and files—with
+space-insensitive matching, cleaner icons, fewer duplicates and maintenance shortcuts filtered out. Three
+circular buttons open the clipboard, settings and a [power menu](docs/images/spotlight-power.png). Power
+actions require a separate selection.
 
 **Liquid Glass** uses Direct3D 11 (D3D11) and DXGI Desktop Duplication to refract the desktop in real time.
 Frames stay on this PC. The shader limits colour fringing around text. With Windows power saving active,
@@ -15,22 +17,23 @@ a different position under **Settings → Search → Where Start opens**.
 
 <p align="center"><img src="docs/images/spotlight.png" width="640" alt="Spotlight search field with circular clipboard, settings and power buttons"></p>
 
-**To use this fork**, build it with `cargo build --release`. The downloads in the original Smooth README below
-and the built-in updater point to **upstream Smooth**. Checks are on by default. Choosing *Update now* can
-replace this fork with an upstream build. To stop automatic checks, turn off *Settings → About → Look for new versions*.
+**To use this fork**, download a prebuilt zip from this repository's
+[Releases](https://github.com/Aluokaking/smooth/releases) or build from source with `cargo build --release`.
+The downloads in the original Smooth README below and the built-in updater point to **upstream Smooth**.
+Checks are on by default. Choosing *Update now* can replace this fork with an upstream build. To stop
+automatic checks, turn off *Settings → About → Look for new versions*.
 
 ### 中文说明
 
 这是基于 [fursonek/smooth v0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107) 的非官方社区分支。
 感谢 Smooth 的所有贡献者，以及为液态玻璃折射效果提供着色器和技术参考的 Atrium Desktop 项目。
 
-按 <kbd>Win</kbd> 打开聚焦搜索。输入关键词即可展开结果，按 ↑ / ↓ 选择，按 → 查看操作。
-右侧三个圆形按钮依次打开剪贴板、设置和[电源菜单](docs/images/spotlight-power.png)。电源按钮只打开菜单。
+按 <kbd>Win</kbd> 在屏幕中央打开液态玻璃聚焦搜索（开启自动隐藏时，当前屏幕任务栏会同步浮现）。输入关键词即可展开结果，支持检索已安装应用、桌面分类子目录里的便携软件与快捷方式及 Windows `App Paths`，支持忽略空格/连字符匹配、图标去框与自动去重；按 ↑ / ↓ 选择，按 → 查看操作。
+右侧三个圆形按钮依次打开剪贴板、设置和[电源菜单](docs/images/spotlight-power.png)，电源键仅展开菜单防止误触。
 如需使用原版的应用网格和文件夹，请在“设置 → 搜索”中更改“‘开始’在哪里打开”。
 
-液态玻璃通过 Direct3D 11 和 DXGI 在本机处理桌面画面。默认跟随 Windows 节电模式切换为静态壁纸背景。
-请用 `cargo build --release` 构建本分支。下方原版下载链接和内置更新器均指向上游版本，安装更新会覆盖分支功能。
-如需关闭自动检查，请前往“设置 → 关于 → 检查新版本”。详见[许可与致谢](NOTICE.md)。
+液态玻璃通过 Direct3D 11 和 DXGI 在本机实时处理桌面画面，并对文字边缘色散做了柔化抑制；默认跟随 Windows 节电模式切换为静态壁纸背景。
+可直接在本仓库 [Releases](https://github.com/Aluokaking/smooth/releases) 下载成品压缩包，或通过 `cargo build --release` 从源码构建。下方原版下载链接和内置更新器均指向上游版本，安装更新会覆盖本分支功能；如需关闭自动检查，请前往“设置 → 关于 → 检查新版本”。详见[许可与致谢](NOTICE.md)。
 
 ---
 
