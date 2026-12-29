@@ -421,14 +421,26 @@ pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    unsafe {
-        // Asked without a window of ours in front, Windows takes it for something in the background, and its question
-        // waits minimized on the taskbar that is out of sight.
-        let owner = admin.then(|| GetForegroundWindow()).filter(|w| crate::wins::pid(*w) == GetCurrentProcessId());
-        let r = ShellExecuteW(owner, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
-        r.0 as isize > 32
-    }
+    let path = std::path::Path::new(target);
+    // A shortcut supplies its own "Start in" folder, not the directory holding the link.
+    let link = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+    let dir = path.parent().filter(|p| !link && p.is_dir()).map(|p| HSTRING::from(p.as_os_str()));
+    let (file, args) = (HSTRING::from(target), HSTRING::from(args));
+    // Keep elevation prompts in front of our window.
+    let owner = unsafe { admin.then(|| GetForegroundWindow()).filter(|w| crate::wins::pid(*w) == GetCurrentProcessId()) };
+    let mut info = SHELLEXECUTEINFOW {
+        hwnd: owner.unwrap_or_default(),
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // The calling worker has no message loop and exits as soon as we return.
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: if admin { w!("runas") } else { w!("open") },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if args.is_empty() { PCWSTR::null() } else { PCWSTR(args.as_ptr()) },
+        lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info).is_ok() }
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
@@ -510,9 +522,21 @@ pub fn foreground(w: HWND) {
 }
 
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
+    worker(name, COINIT_MULTITHREADED, f);
+}
+
+/// Shell extensions may require a single-threaded apartment.
+pub fn shell_thread(name: &str, f: impl FnOnce() + Send + 'static) {
+    worker(name, COINIT_APARTMENTTHREADED, f);
+}
+
+fn worker(name: &str, apartment: COINIT, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let initialized = CoInitializeEx(None, apartment).is_ok();
         f();
+        if initialized {
+            CoUninitialize();
+        }
     });
     if let Err(e) = r {
         eprintln!("cannot start a thread: {e}");

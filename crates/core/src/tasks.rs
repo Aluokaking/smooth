@@ -340,6 +340,13 @@ pub struct Shortcut {
     pub file: String,
 }
 
+/// A pin can acquire an installed app's id for grouping its windows. Keep
+/// launching the original shortcut, including its arguments and working folder.
+pub fn pin_file<'a>(id: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> Option<&'a str> {
+    let pin = shortcuts.iter().find(|s| s.file == id || s.id == id).or_else(|| shortcuts.iter().find(|s| mend_pin(&s.id, shortcuts, apps, shared) == id))?;
+    (!pin.file.is_empty()).then_some(&pin.file)
+}
+
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
 /// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
@@ -363,7 +370,7 @@ pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: 
     match app {
         Some(i) => apps[i].0,
         None if known || apps.is_empty() => p,
-        None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
+        None if exe.is_empty() => shortcut.filter(|s| !s.file.is_empty()).map_or(p, |s| &s.file),
         None => exe,
     }
     .to_string()
@@ -667,6 +674,27 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps, &[]), good);
         assert_eq!(mend(&pins, &shortcuts, &[], &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn the_launch_file_survives_window_grouping() {
+        let apps = [("Player", r"C:\Media\Player.exe"), ("Chat", r"C:\Chat\Chat.exe")];
+        let shortcuts = [
+            Shortcut { id: "Player".into(), program: apps[0].1.into(), file: r"C:\Pins\Player.lnk".into() },
+            // An argument-bearing link may have only its target path as an id.
+            Shortcut { id: apps[1].1.into(), program: String::new(), file: r"C:\Pins\Chat.lnk".into() },
+            Shortcut { id: "Browser.Profile".into(), program: String::new(), file: r"C:\Pins\Work.lnk".into() },
+            Shortcut { id: "Package!App".into(), ..Default::default() },
+        ];
+        let raw: Vec<_> = shortcuts.iter().map(|s| s.id.clone()).collect();
+        let pins = mend(&raw, &shortcuts, &apps, &[]);
+        assert_eq!(pins, s(&["Player", "Chat", r"C:\Pins\Work.lnk", "Package!App"]));
+        for (id, shortcut) in pins.iter().zip(&shortcuts[..3]) {
+            assert_eq!(pin_file(id, &shortcuts, &apps, &[]), Some(shortcut.file.as_str()));
+        }
+        assert_eq!(pin_file("Package!App", &shortcuts, &apps, &[]), None);
+        assert_eq!(pin_file("Other", &shortcuts, &apps, &[]), None);
+        let owner = match_app("", apps[0].1, &apps).unwrap();
+        assert_eq!(apps[owner].0, pins[0]);
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {

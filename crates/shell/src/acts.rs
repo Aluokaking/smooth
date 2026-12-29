@@ -176,7 +176,7 @@ impl App {
             Act::Jump(exe, args) => {
                 self.expect();
                 self.close(false);
-                util::thread("launch", move || {
+                util::shell_thread("launch", move || {
                     util::run(&exe, &args, false);
                 });
             }
@@ -881,12 +881,22 @@ impl App {
         self.close(false);
         self.starts(&id);
         let profile = self.st.profile(&id).cloned();
-        util::thread("launch", move || {
-            if let Some(p) = profile {
+        let shortcut = if profile.is_none() && self.st.pins().contains(&id) {
+            let apps: Vec<_> = self.st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+            smooth_core::tasks::pin_file(&id, &self.st.shortcuts, &apps, &crate::app::shared(&self.st.apps)).map(str::to_owned)
+        } else {
+            None
+        };
+        let link = self.link.clone();
+        util::shell_thread("launch", move || {
+            let started = if let Some(p) = profile {
                 let (program, args) = p.start();
-                util::run(&program, &args, admin);
+                util::run(&program, &args, admin)
             } else {
-                apps::launch(&id, admin);
+                apps::launch(&id, shortcut.as_deref(), admin)
+            };
+            if !started {
+                link.send(jobs::Msg::LaunchFailed(id));
             }
         });
     }
@@ -897,11 +907,12 @@ impl App {
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
-        util::thread("open", move || {
+        util::shell_thread("open", move || {
             let opened =
                 if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
             if !opened {
-                link.send(crate::jobs::Msg::NotOpened(name));
+                link.send(jobs::Msg::LaunchFailed(id));
+                link.send(jobs::Msg::NotOpened(name));
             }
         });
     }

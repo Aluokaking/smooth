@@ -426,7 +426,7 @@ fn song_key(t: &media::Track) -> String {
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
-fn shared(apps: &[os::apps::App]) -> Vec<&str> {
+pub(crate) fn shared(apps: &[os::apps::App]) -> Vec<&str> {
     apps.iter().map(|a| if a.shared { a.name.as_str() } else { "" }).collect()
 }
 
@@ -1818,6 +1818,7 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
+            Msg::LaunchFailed(id) => self.starting.retain(|s| s.0 != id),
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;

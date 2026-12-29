@@ -42,6 +42,9 @@ const HELP: &str = "smooth [option]
 const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
+    // An Electron host can start Smooth in its Node environment. Its child apps
+    // need their normal GUI entry point, including those started by the shell.
+    std::env::remove_var("ELECTRON_RUN_AS_NODE");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);

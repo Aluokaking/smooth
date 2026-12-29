@@ -99,6 +99,7 @@ pub enum Msg {
     DataChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
+    LaunchFailed(String),
     Name(String, String),
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
