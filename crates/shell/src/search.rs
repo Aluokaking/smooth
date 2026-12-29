@@ -213,7 +213,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     // Prefer the stable, registered AppsFolder ID to a versioned path alias.
-    matches.sort_by_key(|(a, rank)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.id.len()));
+    matches.sort_by_key(|(a, rank)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.name.len(), a.id.len()));
     let (mut names, mut targets) = (HashSet::new(), HashSet::new());
     for (a, rank) in matches {
         let name = a.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
