@@ -1,39 +1,49 @@
-> **Unofficial community fork of [fursonek/smooth](https://github.com/fursonek/smooth) v0.7.1** · [GPL-3.0-only](LICENSE) · [Notices and credits](NOTICE.md)
->
-> Special thanks to **fursonek and the Smooth contributors** for the Windows shell, and to
-> **[Atrium Desktop](https://github.com/wynter-yaxley/atrium-desktop)** (wynter-yaxley and contributors, MIT)
-> for the glass shader and refraction techniques adapted here.
+<h1 align="center">Smooth — Liquid Glass &amp; Spotlight Fork</h1>
 
-Press <kbd>Win</kbd> to open a centred, macOS-style **Spotlight** while revealing an auto-hidden bar on that
-monitor. Type to see results from installed apps, Desktop subfolders, Windows App Paths and files—with
-space-insensitive matching, cleaner icons, fewer duplicates and maintenance shortcuts filtered out. Three
-circular buttons open the clipboard, settings and a [power menu](docs/images/spotlight-power.png). Power
-actions require a separate selection.
+<p align="center">
+  <strong>Unofficial community fork of <a href="https://github.com/fursonek/smooth">fursonek/smooth</a> v0.7.1</strong> ·
+  <a href="https://github.com/Aluokaking/smooth/releases">Releases</a> ·
+  <a href="NOTICE.md">Notices &amp; Credits</a> ·
+  <a href="LICENSE">GPL-3.0-only</a>
+</p>
 
-**Liquid Glass** uses Direct3D 11 (D3D11) and DXGI Desktop Duplication to refract the desktop in real time.
-Frames stay on this PC. The shader limits colour fringing around text. With Windows power saving active,
-Smooth uses its static wallpaper background by default. To use the original app grid and folders, select
-a different position under **Settings → Search → Where Start opens**.
+<p align="center">
+  <img src="docs/images/spotlight-liquid.png" width="760" alt="Smooth Liquid Glass Spotlight refracting a colourful backdrop with circular clipboard, settings and power buttons">
+</p>
 
-<p align="center"><img src="docs/images/spotlight.png" width="640" alt="Spotlight search field with circular clipboard, settings and power buttons"></p>
+> **Acknowledgements / 致谢**  
+> Built on top of **[fursonek/smooth](https://github.com/fursonek/smooth)** (`v0.7.1`, `GPL-3.0-only`).  
+> Real-time D3D11 optical refraction &amp; glass shader techniques are adapted with attribution from **[Atrium Desktop](https://github.com/wynter-yaxley/atrium-desktop)** (`wynter-yaxley` and contributors, `MIT` — see [NOTICE.md](NOTICE.md) and [crates/compose/LICENSE-ATRIUM](crates/compose/LICENSE-ATRIUM)).
 
-**To use this fork**, download a prebuilt zip from this repository's
-[Releases](https://github.com/Aluokaking/smooth/releases) or build from source with `cargo build --release`.
-The downloads in the original Smooth README below and the built-in updater point to **upstream Smooth**.
-Checks are on by default. Choosing *Update now* can replace this fork with an upstream build. To stop
-automatic checks, turn off *Settings → About → Look for new versions*.
+---
 
-### 中文说明
+### What's New in This Fork / 本分支特化亮点
 
-这是基于 [fursonek/smooth v0.7.1](https://github.com/fursonek/smooth/tree/0b93af734ee2cc3ff02f89d10e24eb874bd22107) 的非官方社区分支。
-感谢 Smooth 的所有贡献者，以及为液态玻璃折射效果提供着色器和技术参考的 Atrium Desktop 项目。
+| Feature / 特性 | Description / 说明 |
+|---|---|
+| **Real-Time D3D11 Liquid Glass**<br>真·实时光学折射液态玻璃 | Captures the live desktop locally via DXGI Desktop Duplication and refracts curved glass bevels in Direct3D 11, with restrained chromatic dispersion around high-contrast text and automatic static wallpaper fallback under Windows power saving.<br>基于 DXGI + D3D11 在本机实时折射桌面画面，对黑底白字等高对比度边缘色散做了柔化抑制，开启 Windows 节电模式时自动回退静态壁纸采样。 |
+| **Centred macOS-Style Spotlight**<br>40% 居中聚焦搜索 + 联动任务栏 | Press <kbd>Win</kbd> to summon a centred floating glass pill (40% screen height) with circular **Clipboard**, **Settings**, and **Power** buttons. Opening Spotlight also reveals an auto-hidden Smooth taskbar on that monitor.<br>按 <kbd>Win</kbd> 在屏幕 40% 高度精准居中弹出液态玻璃搜索胶囊及右侧剪贴板 / 设置 / 电源圆钮；若任务栏开启自动隐藏，按 Win 时会同步浮现、关闭后平滑收回。 |
+| **Safe Power Menu**<br>防误触液态玻璃电源菜单 | Clicking the Power button never shuts down immediately—it opens a Liquid Glass menu for **Lock / Sleep / Hibernate / Restart / Shutdown**, reflecting actual Windows sleep/hibernate availability.<br>点击电源键仅展开液态玻璃菜单（锁定 / 睡眠 / 休眠 / 重启 / 关机），并自动检测系统睡眠/休眠可用状态。 |
+| **Broader App Search &amp; Cleaner Icons**<br>全系统防漏搜与图标去框 | Searches installed apps, **Desktop subfolders** (portable `.exe` / `.lnk`), Start Menu shortcuts, Windows `App Paths`, and files with space/separator-insensitive matching, canonical deduplication, maintenance-shortcut filtering, and legacy white-frame icon cleanup.<br>支持已安装应用、桌面分类子目录便携 `.exe`/`.lnk`、开始菜单与注册表 `App Paths` 检索；支持忽略空格/连字符匹配、按真实路径去重与旧版图标白框清理。 |
+| **Clean Electron App Launching**<br>干净启动环境 | Clears inherited `ELECTRON_RUN_AS_NODE` on startup and launches pinned shortcuts on a proper STA worker preserving original arguments and working directories.<br>启动时自动清除异常继承的 `ELECTRON_RUN_AS_NODE`，并通过规范 STA 线程按原快捷方式参数与工作目录拉起固定应用。 |
+| **Full Smooth v0.7.1 Base**<br>完整保留 0.7.1 上游特性 | Keeps all v0.7.1 improvements: vertical/multi-monitor bars, GPU &amp; Bluetooth islands, pill lyrics, OCR, encrypted clipboard, search memory, and the option to restore the original Start grid (**Settings → Search → Where Start opens**).<br>完整保留 0.7.1 全部上游更新；如需切回原版应用网格与文件夹，可在「设置 → 搜索 → “开始”在哪里打开」中切换。 |
 
-按 <kbd>Win</kbd> 在屏幕中央打开液态玻璃聚焦搜索（开启自动隐藏时，当前屏幕任务栏会同步浮现）。输入关键词即可展开结果，支持检索已安装应用、桌面分类子目录里的便携软件与快捷方式及 Windows `App Paths`，支持忽略空格/连字符匹配、图标去框与自动去重；按 ↑ / ↓ 选择，按 → 查看操作。
-右侧三个圆形按钮依次打开剪贴板、设置和[电源菜单](docs/images/spotlight-power.png)，电源键仅展开菜单防止误触。
-如需使用原版的应用网格和文件夹，请在“设置 → 搜索”中更改“‘开始’在哪里打开”。
+<p align="center">
+  <img src="docs/images/spotlight-power.png" width="520" alt="Spotlight safe Liquid Glass power menu">
+</p>
 
-液态玻璃通过 Direct3D 11 和 DXGI 在本机实时处理桌面画面，并对文字边缘色散做了柔化抑制；默认跟随 Windows 节电模式切换为静态壁纸背景。
-可直接在本仓库 [Releases](https://github.com/Aluokaking/smooth/releases) 下载成品压缩包，或通过 `cargo build --release` 从源码构建。下方原版下载链接和内置更新器均指向上游版本，安装更新会覆盖本分支功能；如需关闭自动检查，请前往“设置 → 关于 → 检查新版本”。详见[许可与致谢](NOTICE.md)。
+### Download &amp; Build / 下载与构建
+
+- **Prebuilt binary / 成品下载**: Download the latest zip from **[Releases](https://github.com/Aluokaking/smooth/releases)**, extract, and run `smooth.exe` (or `smooth.exe --try` to preview alongside the Windows taskbar).
+- **Build from source / 源码编译**:
+  ```powershell
+  cargo build --release
+  ```
+- **Updater notice / 更新器提示**: The links inside the original Smooth README below and the built-in updater point to **upstream `fursonek/smooth`**. Installing an upstream update will overwrite this fork's Liquid Glass &amp; Spotlight features—turn off **Settings → About → Look for new versions**（设置 → 关于 → 检查新版本）if you want to stay on this fork.
+
+---
+
+### Original Smooth Documentation / 上游 Smooth 原版说明
 
 ---
 
