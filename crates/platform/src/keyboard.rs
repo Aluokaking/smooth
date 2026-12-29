@@ -50,12 +50,17 @@ fn locale(id: isize, what: u32) -> String {
 /// The key in the registry that belongs to a layout. Its number holds the end of the name, or a number given to
 /// further keyboards of a language, or it is the whole name of an older input method.
 fn key(id: isize) -> Option<String> {
+    layout_key(id, |which| {
+        crate::util::reg_keys(HKEY_LOCAL_MACHINE, LAYOUTS)
+            .into_iter()
+            .find(|k| crate::util::reg_text(HKEY_LOCAL_MACHINE, &format!(r"{LAYOUTS}\{k}"), "Layout Id").and_then(|v| u32::from_str_radix(&v, 16).ok()) == Some(which))
+    })
+}
+fn layout_key(id: isize, extra: impl FnOnce(u32) -> Option<String>) -> Option<String> {
     let (id, which) = (id as u32, id as u32 >> 16);
     match which >> 12 {
         0xE => Some(format!("{id:08x}")),
-        0xF => crate::util::reg_keys(HKEY_LOCAL_MACHINE, LAYOUTS)
-            .into_iter()
-            .find(|k| crate::util::reg_text(HKEY_LOCAL_MACHINE, &format!(r"{LAYOUTS}\{k}"), "Layout Id").and_then(|v| u32::from_str_radix(&v, 16).ok()) == Some(which & 0xFFF)),
+        0xF => extra(which & 0xFFF),
         _ => Some(format!("{which:08x}")),
     }
 }
@@ -77,6 +82,9 @@ fn keyboard(id: isize) -> Option<String> {
     }
 }
 fn list(ids: &[isize]) -> Vec<Layout> {
+    named_layouts(ids, keyboard)
+}
+fn named_layouts(ids: &[isize], keyboard: impl Fn(isize) -> Option<String>) -> Vec<Layout> {
     let one = |id: isize| Layout { id, language: locale(id, LOCALE_SISO639LANGNAME), region: locale(id, LOCALE_SISO3166CTRYNAME), ..Default::default() };
     let mut all: Vec<Layout> = ids.iter().map(|i| one(*i)).collect();
     let named: Vec<(String, bool)> = all
@@ -232,7 +240,8 @@ mod tests {
     #[test]
     fn languages_and_keyboards_have_names() {
         // Numbers are sign-extended; this is the international keyboard of the United States.
-        let all = list(&[0x0409_0409, 0xF001_0409u32 as i32 as isize, 0x0415_0415]);
+        // Single-language editions may omit the US International keyboard entirely.
+        let all = named_layouts(&[0x0409_0409, 0xF001_0409u32 as i32 as isize, 0x0415_0415], |id| if id == 0x0409_0409 { keyboard(id) } else { Some("US International".into()) });
         assert_eq!(all.iter().map(|l| l.short.as_str()).collect::<Vec<_>>(), ["EN", "EN²", "PL"]);
         assert_eq!((all[2].language.as_str(), all[2].region.as_str()), ("pl", "PL"));
         assert!(!all[2].name.is_empty() && !all[2].name.contains(['(', ',']), "one word is enough for the only one: {}", all[2].name);
@@ -241,7 +250,7 @@ mod tests {
     #[test]
     fn every_kind_of_layout_is_found_in_the_registry() {
         assert_eq!(key(0x0415_0415).as_deref(), Some("00000415"));
-        assert_eq!(key(0xF001_0409u32 as i32 as isize).as_deref(), Some("00020409"));
+        assert_eq!(layout_key(0xF001_0409u32 as i32 as isize, |which| (which == 1).then(|| "00020409".into())).as_deref(), Some("00020409"));
         assert_eq!(key(0xE001_0411u32 as i32 as isize).as_deref(), Some("e0010411"));
     }
     #[test]
