@@ -230,6 +230,86 @@ pub fn trim(p: Pixels) -> Pixels {
     Pixels { w: s as u32, h: s as u32, bgra: out }
 }
 
+/// Brighten transparent dark-monochrome icons (such as black line-art logos) for dark glass
+/// surfaces while leaving coloured or solid-plate icons untouched. Operates on premultiplied BGRA.
+pub fn lift_dark_monochrome(p: &mut Pixels) -> bool {
+    let (w, h) = (p.w as usize, p.h as usize);
+    if w < 8 || h < 8 || p.bgra.len() != w * h * 4 {
+        return false;
+    }
+    let alpha_at = |x: usize, y: usize| p.bgra[(y * w + x) * 4 + 3];
+    // Solid square / full-bleed icons must keep their original artwork.
+    if alpha_at(0, 0) >= 32 || alpha_at(w - 1, 0) >= 32 || alpha_at(0, h - 1) >= 32 || alpha_at(w - 1, h - 1) >= 32 {
+        return false;
+    }
+
+    let mut visible = 0usize;
+    let mut colorful = 0usize;
+    let mut bright = 0usize;
+    let mut sum_a = 0u64;
+    let mut sum_luma = 0u64;
+    let mut sum_chroma = 0u64;
+
+    for px in p.bgra.as_chunks::<4>().0 {
+        let a = px[3] as u32;
+        if a < 24 {
+            continue;
+        }
+        let b = ((px[0] as u32 * 255 + a / 2) / a).min(255);
+        let g = ((px[1] as u32 * 255 + a / 2) / a).min(255);
+        let r = ((px[2] as u32 * 255 + a / 2) / a).min(255);
+        let max_c = r.max(g).max(b);
+        let min_c = r.min(g).min(b);
+        let chroma = max_c - min_c;
+        let luma = (54 * r + 183 * g + 19 * b) >> 8;
+
+        visible += 1;
+        if chroma > 42 {
+            colorful += 1;
+        }
+        if luma > 145 {
+            bright += 1;
+        }
+        sum_a += a as u64;
+        sum_luma += (luma * a) as u64;
+        sum_chroma += (chroma * a) as u64;
+    }
+
+    let total = w * h;
+    if visible == 0 || sum_a == 0 {
+        return false;
+    }
+    // Require transparent/shaped silhouette, low saturation, and genuinely dark ink.
+    if visible * 100 / total > 75 {
+        return false;
+    }
+    let avg_chroma = sum_chroma / sum_a;
+    let avg_luma = sum_luma / sum_a;
+    if avg_chroma >= 24 || colorful * 100 / visible >= 8 {
+        return false;
+    }
+    if avg_luma >= 72 || bright * 100 / visible >= 12 {
+        return false;
+    }
+
+    for px in p.bgra.as_chunks_mut::<4>().0 {
+        let a = px[3] as u32;
+        if a == 0 {
+            continue;
+        }
+        let b = ((px[0] as u32 * 255 + a / 2) / a).min(255);
+        let g = ((px[1] as u32 * 255 + a / 2) / a).min(255);
+        let r = ((px[2] as u32 * 255 + a / 2) / a).min(255);
+        let nb = (248u32.saturating_sub(b)).clamp(186, 250);
+        let ng = (244u32.saturating_sub(g)).clamp(182, 247);
+        let nr = (242u32.saturating_sub(r)).clamp(180, 245);
+        px[0] = ((nb * a + 127) / 255) as u8;
+        px[1] = ((ng * a + 127) / 255) as u8;
+        px[2] = ((nr * a + 127) / 255) as u8;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +331,41 @@ mod tests {
         p.blur(6);
         assert!(p.bgra.iter().all(|v| *v == 100));
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
+    }
+    #[test]
+    fn dark_monochrome_transparent_icon_is_lifted_for_dark_mode() {
+        // Black hollow logo on transparent canvas (like Codex).
+        let mut p = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };
+        for y in 8..24 {
+            for x in 8..24 {
+                let i = (y * 32 + x) * 4;
+                p.bgra[i..i + 4].copy_from_slice(&[10, 10, 10, 255]);
+            }
+        }
+        assert!(lift_dark_monochrome(&mut p));
+        // Transparent corner stays transparent.
+        assert_eq!(p.bgra[3], 0);
+        // Dark ink becomes bright off-white.
+        let c = (16 * 32 + 16) * 4;
+        assert!(p.bgra[c] > 220 && p.bgra[c + 1] > 220 && p.bgra[c + 2] > 220 && p.bgra[c + 3] == 255);
+
+        // Coloured transparent icon is untouched.
+        let mut col = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };
+        for y in 8..24 {
+            for x in 8..24 {
+                let i = (y * 32 + x) * 4;
+                col.bgra[i..i + 4].copy_from_slice(&[200, 80, 30, 255]);
+            }
+        }
+        let orig = col.bgra.clone();
+        assert!(!lift_dark_monochrome(&mut col));
+        assert_eq!(col.bgra, orig);
+
+        // Solid dark square plate (opaque corners) is untouched.
+        let mut solid = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };
+        for px in solid.bgra.as_chunks_mut::<4>().0 {
+            *px = [15, 15, 15, 255];
+        }
+        assert!(!lift_dark_monochrome(&mut solid));
     }
 }

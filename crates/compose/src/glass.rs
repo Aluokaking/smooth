@@ -4,6 +4,7 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::liquid_gpu::{GpuLens, LiquidGpu, LiquidParams, MonitorRect};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -27,9 +28,21 @@ pub fn span(d: Duration) -> TimeSpan {
     TimeSpan { Duration: (d.as_nanos() / 100) as i64 }
 }
 
+/// Shared hardware-accelerated Atrium-style Liquid Glass settings for one screen.
+#[derive(Clone)]
+pub struct LiquidStyle {
+    pub gpu: Rc<RefCell<LiquidGpu>>,
+    pub monitor: MonitorRect,
+    pub params: LiquidParams,
+    pub scale: f32,
+    pub style_gen: u64,
+}
+
 /// How the glass is made; shared by all pieces on one screen.
 #[derive(Clone)]
 pub enum Backdrop {
+    /// Real-time DXGI backdrop capture with Atrium-style refractive Liquid Glass shader.
+    Liquid(LiquidStyle),
     /// What is behind the window, blurred live by the compositor.
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
@@ -62,6 +75,7 @@ impl GlassStyle {
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     let half = n as f32 / 2.0;
     let edge = half - reach;
+    let (tight_w, soft_w) = if strength <= 0.40 { (0.10, 0.48) } else { (0.30, 0.62) };
     let mut out = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
         for x in 0..n {
@@ -69,8 +83,8 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
             let (qx, qy) = (px - edge + corner, py - edge + corner);
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
             // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
+            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * soft_w;
+            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * tight_w;
             let a = ((soft + tight) * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
@@ -86,6 +100,14 @@ pub struct Shape {
     pub radius: f32,
 }
 
+impl Shape {
+    /// Monitor-local capture footprint, including blur and refraction around the lens.
+    pub fn liquid_bounds(self) -> [i32; 4] {
+        let r = self.rect;
+        [r.x.floor() as i32 - 64, r.y.floor() as i32 - 64, (r.x + r.w).ceil() as i32 + 64, (r.y + r.h).ceil() as i32 + 64]
+    }
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -93,6 +115,8 @@ pub struct Glass {
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     shadow: SpriteVisual,
+    /// Unclipped container for the hardware Liquid Glass swap chain (with 2px AA gutter).
+    lens_slot: ContainerVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -106,6 +130,9 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Hardware D3D11 Atrium-style Liquid Glass swap chain, created lazily for `Backdrop::Liquid`.
+    liquid: RefCell<Option<(GpuLens, LiquidStyle)>>,
+    last_render: Cell<(u64, [i32; 5], u64)>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -135,6 +162,7 @@ impl Glass {
 
         let root = c.CreateContainerVisual()?;
         let shadow = c.CreateSpriteVisual()?;
+        let lens_slot = c.CreateContainerVisual()?;
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
@@ -160,6 +188,7 @@ impl Glass {
 
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
+        kids.InsertAtTop(&lens_slot)?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
         kids.InsertAtTop(&above)?;
@@ -171,6 +200,7 @@ impl Glass {
             backdrop,
             tint,
             shadow,
+            lens_slot,
             rim,
             content,
             above,
@@ -181,6 +211,8 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            liquid: RefCell::new(None),
+            last_render: Cell::new((0, [0; 5], 0)),
         })
     }
 
@@ -204,7 +236,42 @@ impl Glass {
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
+            Backdrop::Liquid(ls) => {
+                // Keep a translucent fallback backdrop until the first GPU frame presents.
+                if let Ok(behind) = c.CreateHostBackdropBrush() {
+                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.45 } else { 1.25 });
+                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                    brush.SetSourceParameter(h!("behind"), &behind)?;
+                    self.backdrop.SetBrush(&brush)?;
+                } else {
+                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+                }
+                let mut slot = self.liquid.borrow_mut();
+                // Recreate the swap chain if the underlying D3D11 device was removed/replaced.
+                if let Some((lens, cur)) = slot.as_ref() {
+                    if !lens.device_healthy() || !Rc::ptr_eq(&cur.gpu, &ls.gpu) {
+                        let _ = self.lens_slot.Children().and_then(|k| k.Remove(&lens.visual));
+                        *slot = None;
+                    }
+                }
+                if let Some((_, cur)) = slot.as_mut() {
+                    *cur = ls.clone();
+                } else {
+                    let sh = self.shape(Instant::now());
+                    let (w, h) = ((sh.rect.w.round() as u32).max(4), (sh.rect.h.round() as u32).max(4));
+                    if let Ok(lens) = GpuLens::new(c, ls.gpu.clone(), w, h) {
+                        lens.visual.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax - 2, g.py - g.h * g.ay - 2, 0)"))?)?;
+                        lens.visual.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w + 4, g.h + 4)"))?)?;
+                        lens.visual.SetIsVisible(false)?;
+                        self.lens_slot.Children()?.InsertAtTop(&lens.visual)?;
+                        *slot = Some((lens, ls.clone()));
+                    }
+                }
+                self.last_render.set((0, [0; 5], 0));
+            }
             Backdrop::Live => {
+                self.clear_liquid();
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
@@ -216,11 +283,17 @@ impl Glass {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+            Backdrop::Wallpaper(b) => {
+                self.clear_liquid();
+                self.backdrop.SetBrush(b)?;
+            }
+            Backdrop::Solid => {
+                self.clear_liquid();
+                self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+            }
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Liquid(_));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -257,7 +330,101 @@ impl Glass {
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
+        if matches!(s.backdrop, Backdrop::Liquid(_)) {
+            self.render_liquid(Instant::now());
+        }
+        Ok(())
+    }
+
+    fn clear_liquid(&self) {
+        if let Some((lens, _)) = self.liquid.borrow_mut().take() {
+            let _ = self.lens_slot.Children().and_then(|k| k.Remove(&lens.visual));
+        }
+        let _ = self.backdrop.SetIsVisible(true);
+        let _ = self.tint.SetIsVisible(true);
+        let _ = self.rim.SetIsVisible(true);
+        self.last_render.set((0, [0; 5], 0));
+    }
+
+    /// Re-render the GPU Liquid Glass surface when the backdrop or island geometry changed.
+    /// Returns true while the island's spring animation is still moving.
+    pub fn render_liquid(&self, now: Instant) -> bool {
+        let moving = !self.settled(now);
+        if !self.visible() && !self.leaving() {
+            return moving;
+        }
+        let Ok(mut slot) = self.liquid.try_borrow_mut() else {
+            return moving;
+        };
+        let Some((lens, ls)) = slot.as_mut() else {
+            return moving;
+        };
+        let shape = self.shape(now);
+        if shape.rect.w < 2.0 || shape.rect.h < 2.0 {
+            return moving;
+        }
+        let Ok(gpu_ref) = ls.gpu.try_borrow() else {
+            return moving;
+        };
+        let seq = gpu_ref.frame_seq(ls.monitor.id);
+        if seq == 0 {
+            return moving;
+        }
+        let key = [
+            shape.rect.x.round() as i32,
+            shape.rect.y.round() as i32,
+            shape.rect.w.round() as i32,
+            shape.rect.h.round() as i32,
+            shape.radius.round() as i32,
+        ];
+        let (prev, prev_key, style) = self.last_render.get();
+        if prev_key == key && style == ls.style_gen {
+            if prev == seq {
+                return moving;
+            }
+            // Only the latest delta is available. Redraw if we missed any frames.
+            if prev != 0 && prev.wrapping_add(1) == seq && !gpu_ref.intersects_dirty(ls.monitor.id, shape.liquid_bounds()) {
+                self.last_render.set((seq, key, style));
+                return moving;
+            }
+        }
+        drop(gpu_ref);
+        let overlay = (ls.monitor.w as f32, ls.monitor.h as f32);
+        match lens.render(ls.monitor.id, overlay, shape, &ls.params, ls.scale) {
+            Ok(true) => {
+                let _ = lens.visual.SetIsVisible(true);
+                let _ = self.backdrop.SetIsVisible(false);
+                let _ = self.tint.SetIsVisible(false);
+                let _ = self.rim.SetIsVisible(false);
+                self.last_render.set((seq, key, ls.style_gen));
+            }
+            Ok(false) => {}
+            Err(_) => {
+                // Device lost or swapchain failure: fall back cleanly to host backdrop and rebuild on next device recovery.
+                let _ = lens.visual.SetIsVisible(false);
+                let _ = self.backdrop.SetIsVisible(true);
+                let _ = self.tint.SetIsVisible(true);
+                let _ = self.rim.SetIsVisible(true);
+                if !lens.device_healthy() {
+                    if let Ok(fresh_gpu) = LiquidGpu::shared() {
+                        if let Ok(new_lens) = GpuLens::new(&self.gfx.compositor, fresh_gpu.clone(), shape.rect.w.round().max(4.0) as u32, shape.rect.h.round().max(4.0) as u32) {
+                            let _ = self.lens_slot.Children().and_then(|k| k.Remove(&lens.visual));
+                            if self.expr(h!("Vector3(g.px - g.w * g.ax - 2, g.py - g.h * g.ay - 2, 0)")).and_then(|a| new_lens.visual.StartAnimation(h!("Offset"), &a)).is_ok()
+                                && self.expr(h!("Vector2(g.w + 4, g.h + 4)")).and_then(|a| new_lens.visual.StartAnimation(h!("Size"), &a)).is_ok()
+                                && self.lens_slot.Children().and_then(|k| k.InsertAtTop(&new_lens.visual)).is_ok()
+                            {
+                                let _ = new_lens.visual.SetIsVisible(false);
+                                *lens = new_lens;
+                                ls.gpu = fresh_gpu;
+                                self.last_render.set((0, [0; 5], 0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        moving
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -304,6 +471,8 @@ impl Glass {
             }
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
+        drop(vals);
+        self.render_liquid(now);
         Ok(())
     }
     /// Where it is on screen right now.
@@ -333,6 +502,7 @@ impl Glass {
         self.visible.set(true);
         self.fade_until.set(None);
         self.root.SetIsVisible(true)?;
+        self.render_liquid(Instant::now());
         fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
         scale(&self.root, None, 1.0, None, Duration::ZERO)
     }

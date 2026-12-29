@@ -34,7 +34,7 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if at.slot == Slot::Menu && !matches!(a, Act::NativeMenuEnter(_) | Act::NativeMenuBack | Act::NativeMenuPick(_)) {
             self.close_menu();
         }
         match a {
@@ -284,6 +284,11 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::BluetoothDevice(id, container, name, connect) => {
+                self.st.net.bt_busy = Some(id.clone());
+                let _ = self.to.net.send(net::Cmd::BluetoothConnect(id, container, name, connect));
+                self.dirty |= topic::NET;
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
@@ -340,6 +345,26 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::NativeMenuEnter(idx) => {
+                if let Some(nm) = &mut self.st.native_menu {
+                    nm.path.push(idx);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::NativeMenuBack => {
+                if let Some(nm) = &mut self.st.native_menu {
+                    nm.path.pop();
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::NativeMenuPick(path) => {
+                self.native_mouse_guard = None;
+                let nm = self.st.native_menu.take();
+                self.close_menu();
+                if let Some(nm) = nm {
+                    smooth_platform::native_menu::invoke(nm.menu.menu_hwnd, nm.menu.pid, path);
+                }
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -501,7 +526,7 @@ impl App {
             let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
-                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+                self.begin_tray_menu(screen.input, at.monitor, at.x, at.y, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });
         }

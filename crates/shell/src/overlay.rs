@@ -8,8 +8,8 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, LiquidGpu, LiquidParams, LiquidStyle, MonitorRect, Thumbs};
+use smooth_core::config::{Edge, Glass as GlassMode, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -49,7 +49,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     if st.cfg.bar.floating_panels {
         None
     } else {
-        panel_owner(w)
+        panel_owner(w).filter(|i| st.cfg.bar.order.contains(i))
     }
 }
 
@@ -175,6 +175,11 @@ pub struct Overlay {
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     hide_at: Option<Instant>,
+    /// Live Atrium-style Liquid Glass state for this screen.
+    liquid_active: bool,
+    liquid_style_gen: u64,
+    wall_fallback: Option<Rc<Bitmap>>,
+    last_capture_poll: Option<Instant>,
 }
 
 impl Overlay {
@@ -236,17 +241,37 @@ impl Overlay {
             unseen: false,
             kept_off: false,
             hide_at: None,
+            liquid_active: false,
+            liquid_style_gen: 0,
+            wall_fallback: None,
+            last_capture_poll: None,
         };
         win::visible(show, true);
         win::visible(input, true);
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
+        match (st.cfg.look.glass, st.pal.dark) {
+            (GlassMode::Liquid, true) => 0.22,
+            (GlassMode::Liquid, false) => 0.16,
+            (GlassMode::Frosted, true) => 0.36,
+            (GlassMode::Frosted, false) => 0.24,
+            (_, true) => 1.0,
+            (_, false) => 0.55,
         }
+    }
+
+    fn liquid_surfaces(&self) -> impl Iterator<Item = &Surface> {
+        self.bar.iter().map(|b| &b.1)
+            .chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten())
+            .chain(self.leaving.iter().map(|l| &l.0))
+            .filter(|s| s.glass.visible() || s.glass.leaving())
+    }
+
+    fn liquid_bounds(&self, now: Instant) -> Option<[i32; 4]> {
+        self.liquid_surfaces().map(|s| s.glass.shape(now).liquid_bounds()).reduce(|a, b| {
+            [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+        })
     }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
@@ -257,19 +282,56 @@ impl Overlay {
         self.point(sx - self.m.x, sy - self.m.y)
     }
 
-    /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
+    /// Glass made of live Atrium-style Liquid Glass, compositor blur, blurred wallpaper, or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
-        let backdrop = match wall {
-            _ if solid => Backdrop::Solid,
-            Some(b) => {
-                let l = self.gfx.layer()?;
-                l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
-                l.stretch()?;
-                let brush = l.brush().cast()?;
-                self.wall = Some(l);
-                Backdrop::Wallpaper(brush)
+        self.wall_fallback = wall.cloned();
+        let want_liquid = !solid && matches!(st.cfg.look.glass, GlassMode::Liquid | GlassMode::Frosted);
+        let backdrop = if solid {
+            win::exclude_from_capture(self.show, false);
+            self.liquid_active = false;
+            Backdrop::Solid
+        } else if want_liquid {
+            if let Ok(gpu) = LiquidGpu::shared() {
+                win::exclude_from_capture(self.show, true);
+                let mon = MonitorRect { id: self.m.id, x: self.m.x, y: self.m.y, w: self.m.w, h: self.m.h };
+                let now = Instant::now();
+                let _ = gpu.borrow_mut().poll_monitor(mon, self.wall_fallback.as_ref(), now, self.liquid_bounds(now));
+                self.last_capture_poll = Some(now);
+                self.liquid_style_gen = self.liquid_style_gen.wrapping_add(1).max(1);
+                let params = LiquidParams::from_look(
+                    st.pal.dark,
+                    st.cfg.look.glass == GlassMode::Frosted,
+                    st.cfg.look.tint,
+                    st.cfg.look.refraction,
+                    st.pal.accent,
+                );
+                self.liquid_active = true;
+                Backdrop::Liquid(LiquidStyle {
+                    gpu,
+                    monitor: mon,
+                    params,
+                    scale: self.scale,
+                    style_gen: self.liquid_style_gen,
+                })
+            } else {
+                win::exclude_from_capture(self.show, false);
+                self.liquid_active = false;
+                Backdrop::Live
             }
-            None => Backdrop::Live,
+        } else {
+            win::exclude_from_capture(self.show, false);
+            self.liquid_active = false;
+            match wall {
+                Some(b) => {
+                    let l = self.gfx.layer()?;
+                    l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
+                    l.stretch()?;
+                    let brush = l.brush().cast()?;
+                    self.wall = Some(l);
+                    Backdrop::Wallpaper(brush)
+                }
+                None => Backdrop::Live,
+            }
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -414,7 +476,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if (st.cfg.bar.floating_panels || grows_from(st, w).is_none()) && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -454,6 +516,12 @@ impl Overlay {
             self.pictures(motion);
         }
         self.mask(st);
+        if self.liquid_active {
+            let now = Instant::now();
+            for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten()) {
+                s.glass.render_liquid(now);
+            }
+        }
         Ok(())
     }
 
@@ -918,6 +986,22 @@ impl Overlay {
             win::visible(self.show, false);
         }
         soon(self.hide_at);
+        if self.liquid_active && self.side != Side::Gone {
+            let moving = self.liquid_surfaces().any(|s| !s.glass.settled(now));
+            let step = Duration::from_millis(if moving { 16 } else { 40 });
+            let due_poll = self.last_capture_poll.is_none_or(|t| now.duration_since(t) >= step);
+            if due_poll {
+                if let Ok(gpu) = LiquidGpu::shared() {
+                    let mon = MonitorRect { id: self.m.id, x: self.m.x, y: self.m.y, w: self.m.w, h: self.m.h };
+                    let _ = gpu.borrow_mut().poll_monitor(mon, self.wall_fallback.as_ref(), now, self.liquid_bounds(now));
+                }
+                self.last_capture_poll = Some(now);
+            }
+            for s in self.liquid_surfaces() {
+                s.glass.render_liquid(now);
+            }
+            soon(self.last_capture_poll.map(|t| t + step));
+        }
         next
     }
     pub fn raise(&self) {

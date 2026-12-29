@@ -13,6 +13,8 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    disabled: bool,
+    submenu: bool,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -30,8 +32,8 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, disabled: false, submenu: false });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, disabled: false, submenu: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -80,7 +82,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, disabled: false, submenu: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -129,6 +131,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::NativeTray => {
+            let Some(nm) = &st.native_menu else { return vec![] };
+            let mut v = vec![];
+            if !nm.path.is_empty() {
+                v.push(i(g::BACK, tr("Back"), Act::NativeMenuBack));
+                v.push(None);
+            }
+            for item in nm.current_items() {
+                if item.separator {
+                    v.push(None);
+                    continue;
+                }
+                let glyph = if item.checked { g::CHECK } else { NONE };
+                let has_sub = !item.submenu.is_empty();
+                let act = if item.disabled {
+                    Act::None
+                } else if has_sub {
+                    Act::NativeMenuEnter(item.index)
+                } else {
+                    let mut path = nm.path.clone();
+                    path.push(item.index);
+                    Act::NativeMenuPick(path)
+                };
+                v.push(Some(Item { glyph, label: item.label.clone(), act, bad: false, disabled: item.disabled, submenu: has_sub }));
+            }
+            v
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -161,9 +190,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
+    let has_sub = v.iter().flatten().any(|i| i.submenu);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + 68.0 + if has_sub { 18.0 } else { 0.0 }, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -180,14 +210,27 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        if !i.disabled {
+            ui.spot(r, &i.label, 11.0, i.act);
+        }
         let mut q = r.inset(11.0, 0.0);
-        let col = if i.bad { c.bad } else { c.text };
+        let col = if i.disabled {
+            c.dim
+        } else if i.bad {
+            c.bad
+        } else {
+            c.text
+        };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {
-            ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
+            ui.p.icon(i.glyph, place, 14.0, if i.disabled { c.dim } else if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if i.submenu {
+            let chev = q.cut_right(14.0);
+            ui.p.icon(g::RIGHT, chev, 11.0, c.dim);
+            q.cut_right(4.0);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }

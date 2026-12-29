@@ -364,8 +364,10 @@ impl App {
             return;
         };
         let place = place.unwrap();
+        let mirrored_menu = slot == Slot::Menu && self.st.native_menu.is_some();
         // A tray right-click hands focus over on release, after the click is confirmed.
-        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
+        // Clicking inside a mirrored native tray menu must never steal focus from its owner.
+        if !mirrored_menu && (button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_))) {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
@@ -376,7 +378,9 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
-        win::capture(Some(h));
+        if !mirrored_menu {
+            win::capture(Some(h));
+        }
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
@@ -429,7 +433,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
-        win::capture(None);
+        if !(matches!(grab, Grab::Press { slot: Slot::Menu, .. }) && self.st.native_menu.is_some()) {
+            win::capture(None);
+        }
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
@@ -550,6 +556,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Refraction => self.set(|c| c.look.refraction = (60.0 * v).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

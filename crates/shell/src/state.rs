@@ -71,6 +71,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// A mirrored native Win32 `#32768` tray popup menu.
+    NativeTray,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +127,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Refraction,
     IconSize,
 }
 
@@ -207,6 +210,7 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    BluetoothDevice(String, String, String, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -217,6 +221,9 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    NativeMenuPick(Vec<u32>),
+    NativeMenuEnter(u32),
+    NativeMenuBack,
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -434,6 +441,27 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Mirrored native Win32 tray menu currently being displayed inside Smooth's glass menu.
+    pub native_menu: Option<NativeTrayMenu>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NativeTrayMenu {
+    pub menu: os::native_menu::Menu,
+    pub path: Vec<u32>,
+}
+
+impl NativeTrayMenu {
+    pub fn current_items(&self) -> &[os::native_menu::Item] {
+        let mut items = self.menu.items.as_slice();
+        for &idx in &self.path {
+            match items.iter().find(|it| it.index == idx && !it.submenu.is_empty()) {
+                Some(found) => items = found.submenu.as_slice(),
+                None => return &[],
+            }
+        }
+        items
+    }
 }
 
 impl State {
@@ -514,6 +542,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            native_menu: None,
         }
     }
     pub fn today(&self) -> Date {

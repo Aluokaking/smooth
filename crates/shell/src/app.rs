@@ -83,12 +83,19 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Poll for a native Win32 `#32768` tray menu to mirror or check if it is still alive.
+    NativeMenu,
 }
 
 struct TrayMenu {
     window: isize,
     pid: u32,
     input: isize,
+    monitor: isize,
+    x: f32,
+    y: f32,
+    captured: bool,
+    deadline: Instant,
     focus: MenuFocus,
 }
 
@@ -194,6 +201,7 @@ pub struct App {
     pub before: isize,
     active: bool,
     tray_menu: Option<TrayMenu>,
+    pub native_mouse_guard: Option<smooth_platform::native_menu::MouseGuard>,
     passing: Option<Passing>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
@@ -307,6 +315,7 @@ impl App {
             passing: None,
             active: false,
             tray_menu: None,
+            native_mouse_guard: None,
             covered: vec![],
             reached: vec![],
             revealed: None,
@@ -481,6 +490,7 @@ impl App {
             }
         }
         self.check_focus();
+        self.sync_native_menu_guard();
         self.demand();
         crate::uia::publish(self);
     }
@@ -714,6 +724,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::NativeMenu => self.poll_native_menu(),
         }
     }
 
@@ -1024,7 +1035,14 @@ impl App {
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
-                st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                let is_app_icon = !k.starts_with(FACE) && !k.starts_with("wall:") && !k.starts_with("preview:") && !k.starts_with(crate::icons::BIG);
+                let bmp = p.map(|mut p| {
+                    if st.pal.dark && is_app_icon {
+                        os::image::lift_dark_monochrome(&mut p);
+                    }
+                    Bitmap::new(p.w, p.h, p.bgra)
+                });
+                st.icons.borrow_mut().insert(k, bmp);
                 self.dirty |= topic::ICONS;
             }
             Msg::Apps(v) => {
@@ -1167,6 +1185,7 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::NativeMenuMouse(ev) => self.native_menu_mouse(ev),
         }
     }
 
@@ -1197,7 +1216,24 @@ impl App {
             },
             reduced: !sys.animations,
         };
+        let was_dark = self.st.pal.dark;
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        if was_dark != dark {
+            let mut icons = self.st.icons.borrow_mut();
+            icons.retain(|k, _| k.starts_with("tray:") || k.starts_with(FACE) || k.starts_with("wall:") || k.starts_with("preview:") || k.starts_with(crate::icons::BIG));
+            for (i, t) in self.st.tray.iter().enumerate() {
+                let b = t.image.as_ref().map(|p| {
+                    let mut px = (**p).clone();
+                    if dark {
+                        os::image::lift_dark_monochrome(&mut px);
+                    }
+                    Bitmap::new(px.w, px.h, px.bgra)
+                });
+                icons.insert(format!("tray:{i}"), b);
+            }
+            drop(icons);
+            self.dirty |= topic::ICONS | topic::TRAY;
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1206,9 +1242,12 @@ impl App {
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
+    fn wants_wallpaper(&self) -> bool {
+        self.wallpaper_glass() || matches!(self.st.cfg.look.glass, Glass::Liquid | Glass::Frosted)
+    }
     pub fn restyle(&mut self) {
         let solid = self.solid();
-        let use_wall = self.wallpaper_glass();
+        let use_wall = self.wants_wallpaper();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
@@ -1216,7 +1255,7 @@ impl App {
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = if self.wants_wallpaper() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
     }
@@ -1257,6 +1296,7 @@ impl App {
         };
         if same {
             if self.gfx.recover() {
+                smooth_compose::LiquidGpu::reset_captures();
                 for s in &mut self.screens {
                     s.recover_thumbs();
                 }
@@ -1271,6 +1311,7 @@ impl App {
             }
             return;
         }
+        smooth_compose::LiquidGpu::reset_captures();
         self.start_over();
     }
     pub fn start_over(&mut self) {
@@ -1626,23 +1667,29 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        let pill_on = self.st.cfg.bar.order.contains(&Island::Pill);
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floating_panels || !pill_on => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
-                return s.island(island).or_else(|| s.island(Island::Pill));
+            let floating = self.st.cfg.bar.floating_panels || crate::overlay::grows_from(&self.st, &what).is_none();
+            if !floating || crate::overlay::panel_owner(&what).is_none() {
+                return s.island(island).or_else(|| s.island(Island::Pill)).or_else(|| s.island(Island::Apps));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
-            let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
-            Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+            if let Some(bar) = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))) {
+                let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
+                return Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)));
+            }
+            // When the pill is hidden, centre floating popovers (e.g. Win+V clips) cleanly above the bar.
+            let bar_y = if self.st.cfg.bar.edge == Edge::Bottom { s.ctx.h - crate::layout::MARGIN - crate::views::bar::H } else { crate::layout::MARGIN };
+            Some(rect(s.ctx.w / 2.0, bar_y, 0.0, crate::views::bar::H))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
@@ -1786,6 +1833,11 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        self.native_mouse_guard = None;
+        if let Some(nm) = self.st.native_menu.take() {
+            self.cancel(Tick::NativeMenu);
+            smooth_platform::native_menu::cancel(nm.menu.menu_hwnd, nm.menu.owner_hwnd);
+        }
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
@@ -1880,17 +1932,116 @@ impl App {
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
-    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {
+    pub fn begin_tray_menu(&mut self, input: isize, monitor: isize, x: f32, y: f32, window: isize, pid: u32) {
         if pid == 0 || self.run.hands_off {
             return;
+        }
+        if self.st.native_menu.is_some() {
+            self.close_menu();
         }
         let panel = self.tray_in_panel();
         if panel && wins::foreground() != input {
             win::focus(input);
         }
-        self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
+        self.tray_menu = Some(TrayMenu {
+            window,
+            pid,
+            input,
+            monitor,
+            x,
+            y,
+            captured: false,
+            deadline: Instant::now() + Duration::from_millis(500),
+            focus: MenuFocus::Waiting,
+        });
         // On the bar nothing waits to be closed, so a slow program may take its time.
         self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+        self.later(Tick::NativeMenu, 5);
+    }
+
+    fn poll_native_menu(&mut self) {
+        if let Some(nm) = &self.st.native_menu {
+            if !smooth_platform::native_menu::is_alive(nm.menu.menu_hwnd) {
+                self.native_mouse_guard = None;
+                self.st.native_menu = None;
+                self.close_menu();
+                return;
+            }
+            self.later(Tick::NativeMenu, 100);
+            return;
+        }
+        let Some(menu) = &mut self.tray_menu else { return };
+        if menu.captured {
+            return;
+        }
+        if let Some(native) = smooth_platform::native_menu::capture_for_pid(menu.pid, menu.window) {
+            menu.captured = true;
+            let (monitor, x, y) = (menu.monitor, menu.x, menu.y);
+            self.st.native_menu = Some(NativeTrayMenu { menu: native, path: vec![] });
+            self.shown.tip = None;
+            self.cancel(Tick::Tip);
+            self.focus = None;
+            self.shown.menu = Some(Panel { what: What::Menu(Menu::NativeTray), monitor, from: rect(x, y, 0.0, 0.0) });
+            self.dirty |= topic::VIEW;
+            self.later(Tick::NativeMenu, 100);
+            return;
+        }
+        if Instant::now() < menu.deadline {
+            self.later(Tick::NativeMenu, 8);
+        }
+    }
+
+    fn sync_native_menu_guard(&mut self) {
+        let Some(p) = &self.shown.menu else {
+            self.native_mouse_guard = None;
+            return;
+        };
+        if self.st.native_menu.is_none() || !matches!(p.what, What::Menu(Menu::NativeTray)) {
+            self.native_mouse_guard = None;
+            return;
+        }
+        let Some(s) = self.screen(p.monitor) else { return };
+        let Some(surf) = s.surface(Slot::Menu) else { return };
+        let r = [
+            s.m.x + (surf.rect.x * s.scale).floor() as i32,
+            s.m.y + (surf.rect.y * s.scale).floor() as i32,
+            s.m.x + (surf.rect.right() * s.scale).ceil() as i32,
+            s.m.y + (surf.rect.bottom() * s.scale).ceil() as i32,
+        ];
+        if let Some(guard) = &self.native_mouse_guard {
+            guard.set_rect(r);
+        } else {
+            self.native_mouse_guard = smooth_platform::native_menu::MouseGuard::start(r, self.link.post(Msg::NativeMenuMouse));
+        }
+    }
+
+    fn native_menu_mouse(&mut self, ev: smooth_platform::native_menu::MouseEvent) {
+        use smooth_platform::native_menu::MouseEvent;
+        if self.st.native_menu.is_none() {
+            self.native_mouse_guard = None;
+            return;
+        }
+        let input = self.shown.menu.as_ref().and_then(|p| self.screen(p.monitor)).map(|s| s.input);
+        match ev {
+            MouseEvent::Move(x, y) => {
+                if let Some(h) = input {
+                    self.input(Ev::Move(h, x, y));
+                }
+            }
+            MouseEvent::LeftDown(x, y) => {
+                if let Some(h) = input {
+                    self.input(Ev::Press(h, win::Button::Left, x, y));
+                }
+            }
+            MouseEvent::LeftUp(x, y) => {
+                if let Some(h) = input {
+                    self.input(Ev::Release(h, win::Button::Left, x, y));
+                }
+            }
+            MouseEvent::RightDown(_, _) | MouseEvent::Outside => {
+                self.close_menu();
+            }
+        }
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -1906,6 +2057,9 @@ impl App {
     fn clear_tray_menu(&mut self) {
         self.tray_menu = None;
         self.cancel(Tick::TrayMenu);
+        if self.st.native_menu.is_none() {
+            self.cancel(Tick::NativeMenu);
+        }
     }
 
     fn tray_foreground(&mut self, settled: bool) {
@@ -1940,10 +2094,17 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
+                let dark = self.st.pal.dark;
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
-                    let b = t.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone()));
+                    let b = t.image.as_ref().map(|p| {
+                        let mut px = (**p).clone();
+                        if dark {
+                            os::image::lift_dark_monochrome(&mut px);
+                        }
+                        Bitmap::new(px.w, px.h, px.bgra)
+                    });
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);

@@ -69,6 +69,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Mouse activity over a mirrored native tray popup menu.
+    NativeMenuMouse(os::native_menu::MouseEvent),
 }
 
 /// A way back to the interface's thread, which it wakes up.
