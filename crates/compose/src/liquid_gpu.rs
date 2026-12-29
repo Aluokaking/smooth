@@ -377,19 +377,7 @@ fn compile_shader(src: &str, entry: &[u8], target: &[u8]) -> Result<Vec<u8>> {
     let mut blob: Option<ID3DBlob> = None;
     let mut err: Option<ID3DBlob> = None;
     let hr = unsafe {
-        D3DCompile(
-            src.as_ptr() as *const c_void,
-            src.len(),
-            b"liquid_glass.hlsl\0".as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            entry.as_ptr(),
-            target.as_ptr(),
-            0,
-            0,
-            &mut blob,
-            &mut err,
-        )
+        D3DCompile(src.as_ptr() as *const c_void, src.len(), c"liquid_glass.hlsl".as_ptr().cast(), std::ptr::null(), std::ptr::null(), entry.as_ptr(), target.as_ptr(), 0, 0, &mut blob, &mut err)
     };
     if hr.is_err() {
         return Err(Error::from_hresult(hr));
@@ -402,12 +390,7 @@ fn compile_shader(src: &str, entry: &[u8], target: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn make_buffer(dev: &ID3D11Device, bytes: usize) -> Result<ID3D11Buffer> {
-    let desc = D3D11_BUFFER_DESC {
-        ByteWidth: bytes as u32,
-        Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-        ..Default::default()
-    };
+    let desc = D3D11_BUFFER_DESC { ByteWidth: bytes as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
     let mut buf = None;
     unsafe { dev.CreateBuffer(&desc, None, Some(&mut buf))? };
     buf.ok_or_else(Error::empty)
@@ -432,9 +415,7 @@ fn make_mip_texture(dev: &ID3D11Device, w: u32, h: u32) -> Result<(ID3D11Texture
     let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_B8G8R8A8_UNORM,
         ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
-        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: u32::MAX },
-        },
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: u32::MAX } },
     };
     let mut srv = None;
     unsafe { dev.CreateShaderResourceView(&tex, Some(&srv_desc), Some(&mut srv))? };
@@ -477,10 +458,7 @@ impl FrameMetadata {
         let move_cap = meta.div_ceil(std::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>()).max(1);
         self.moves.resize(move_cap, DXGI_OUTDUPL_MOVE_RECT::default());
         let mut move_bytes = 0u32;
-        if dupl
-            .GetFrameMoveRects((self.moves.len() * std::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>()) as u32, self.moves.as_mut_ptr(), &mut move_bytes)
-            .is_err()
-        {
+        if dupl.GetFrameMoveRects((self.moves.len() * std::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>()) as u32, self.moves.as_mut_ptr(), &mut move_bytes).is_err() {
             return false;
         }
         let move_count = move_bytes as usize / std::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>();
@@ -493,10 +471,7 @@ impl FrameMetadata {
         let dirty_cap = meta.div_ceil(std::mem::size_of::<RECT>()).max(1);
         self.dirty.resize(dirty_cap, RECT::default());
         let mut dirty_bytes = 0u32;
-        if dupl
-            .GetFrameDirtyRects((self.dirty.len() * std::mem::size_of::<RECT>()) as u32, self.dirty.as_mut_ptr(), &mut dirty_bytes)
-            .is_err()
-        {
+        if dupl.GetFrameDirtyRects((self.dirty.len() * std::mem::size_of::<RECT>()) as u32, self.dirty.as_mut_ptr(), &mut dirty_bytes).is_err() {
             return false;
         }
         let dirty_count = dirty_bytes as usize / std::mem::size_of::<RECT>();
@@ -578,17 +553,7 @@ impl LiquidGpu {
             let mut ctx = None;
             let mut last = Error::empty();
             for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                match D3D11CreateDevice(
-                    None,
-                    kind,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut dev),
-                    None,
-                    Some(&mut ctx),
-                ) {
+                match D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)) {
                     Ok(()) => break,
                     Err(e) => last = e,
                 }
@@ -927,14 +892,7 @@ impl GpuLens {
                 light_dir: [lx * inv_len, ly * inv_len],
             };
 
-            let vp = D3D11_VIEWPORT {
-                TopLeftX: 0.0,
-                TopLeftY: 0.0,
-                Width: sw as f32,
-                Height: sh as f32,
-                MinDepth: 0.0,
-                MaxDepth: 1.0,
-            };
+            let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: sw as f32, Height: sh as f32, MinDepth: 0.0, MaxDepth: 1.0 };
             g.ctx.UpdateSubresource(&g.glass_cb, 0, None, &cb as *const _ as *const c_void, 0, 0);
             g.ctx.RSSetViewports(Some(&[vp]));
             g.ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

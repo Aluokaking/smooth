@@ -1943,17 +1943,7 @@ impl App {
         if panel && wins::foreground() != input {
             win::focus(input);
         }
-        self.tray_menu = Some(TrayMenu {
-            window,
-            pid,
-            input,
-            monitor,
-            x,
-            y,
-            captured: false,
-            deadline: Instant::now() + Duration::from_millis(500),
-            focus: MenuFocus::Waiting,
-        });
+        self.tray_menu = Some(TrayMenu { window, pid, input, monitor, x, y, captured: false, deadline: Instant::now() + Duration::from_millis(500), focus: MenuFocus::Waiting });
         // On the bar nothing waits to be closed, so a slow program may take its time.
         self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
         self.later(Tick::NativeMenu, 5);

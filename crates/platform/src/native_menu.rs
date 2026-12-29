@@ -387,7 +387,8 @@ mod tests {
     #[test]
     fn release_tracks_the_press_across_bounds() {
         let (tx, rx) = mpsc::channel();
-        let state = MouseState { rect: Arc::new(Mutex::new([-5, 0, 10, 10])), pressed_inside: AtomicBool::new(false), was_inside: AtomicBool::new(false), post: Arc::new(move |e| tx.send(e).unwrap()) };
+        let state =
+            MouseState { rect: Arc::new(Mutex::new([-5, 0, 10, 10])), pressed_inside: AtomicBool::new(false), was_inside: AtomicBool::new(false), post: Arc::new(move |e| tx.send(e).unwrap()) };
         assert!(state.handle(WM_LBUTTONDOWN, -5, 0));
         assert!(state.handle(WM_LBUTTONUP, 10, 0));
         assert!(!state.handle(WM_LBUTTONUP, 10, 0));

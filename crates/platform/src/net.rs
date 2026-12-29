@@ -318,12 +318,7 @@ fn paired() -> Vec<Bluetooth> {
             .filter_map(|d| {
                 let props = d.Properties().ok()?;
                 let on = props.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                let container = props
-                    .Lookup(CONTAINER)
-                    .ok()
-                    .and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok())
-                    .map(fmt_guid)
-                    .unwrap_or_default();
+                let container = props.Lookup(CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok()).map(fmt_guid).unwrap_or_default();
                 Some(Bluetooth { id: d.Id().ok()?.to_string(), container, name: d.Name().ok()?.to_string(), connected: on, battery: None })
             })
             .collect())
@@ -385,11 +380,8 @@ fn bt_toggle(id: &str, container: &str, name: &str, connect: bool) {
                 for i in 0..count {
                     let Ok(dev) = col.Item(i) else { continue };
                     let Ok(ps) = dev.OpenPropertyStore(STGM_READ) else { continue };
-                    let cid_match = !want_cid.is_empty()
-                        && ps.GetValue(&key_cid).ok().is_some_and(|v| norm_guid(&v.to_string()) == want_cid);
-                    let name_match = !cid_match
-                        && !want_name.is_empty()
-                        && ps.GetValue(&key_name).ok().is_some_and(|v| v.to_string().to_lowercase().contains(&want_name));
+                    let cid_match = !want_cid.is_empty() && ps.GetValue(&key_cid).ok().is_some_and(|v| norm_guid(&v.to_string()) == want_cid);
+                    let name_match = !cid_match && !want_name.is_empty() && ps.GetValue(&key_name).ok().is_some_and(|v| v.to_string().to_lowercase().contains(&want_name));
                     if !cid_match && !name_match {
                         continue;
                     }

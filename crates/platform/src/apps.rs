@@ -293,7 +293,7 @@ fn take_icon(h: HICON) -> Option<Pixels> {
     }
     let p = image::from_hicon(h);
     let _ = unsafe { DestroyIcon(h) };
-    p.filter(|p| p.bgra.chunks_exact(4).any(|c| c[3] != 0))
+    p.filter(|p| p.bgra.as_chunks::<4>().0.iter().any(|c| c[3] != 0))
 }
 
 /// Respect the shortcut's explicit resource (including negative resource IDs)

@@ -372,13 +372,7 @@ impl Glass {
         if seq == 0 {
             return moving;
         }
-        let key = [
-            shape.rect.x.round() as i32,
-            shape.rect.y.round() as i32,
-            shape.rect.w.round() as i32,
-            shape.rect.h.round() as i32,
-            shape.radius.round() as i32,
-        ];
+        let key = [shape.rect.x.round() as i32, shape.rect.y.round() as i32, shape.rect.w.round() as i32, shape.rect.h.round() as i32, shape.radius.round() as i32];
         let (prev, prev_key, style) = self.last_render.get();
         if prev_key == key && style == ls.style_gen {
             if prev == seq {

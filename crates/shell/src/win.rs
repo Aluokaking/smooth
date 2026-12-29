@@ -398,11 +398,7 @@ pub fn exclude_from_capture(h: isize, exclude: bool) {
         if let Ok(u32_mod) = GetModuleHandleW(w!("user32.dll")) {
             if let Some(proc) = windows::Win32::System::LibraryLoader::GetProcAddress(u32_mod, s!("SetWindowCompositionAttribute")) {
                 let func: SetWcaFn = std::mem::transmute(proc);
-                let mut data = WindowCompositionAttribData {
-                    attrib: WCA_EXCLUDED_FROM_DDA,
-                    data: &mut on as *mut BOOL as *mut std::ffi::c_void,
-                    size: std::mem::size_of::<BOOL>(),
-                };
+                let mut data = WindowCompositionAttribData { attrib: WCA_EXCLUDED_FROM_DDA, data: &mut on as *mut BOOL as *mut std::ffi::c_void, size: std::mem::size_of::<BOOL>() };
                 dda_ok = func(hwnd, &mut data).as_bool();
             }
         }

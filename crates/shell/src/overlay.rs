@@ -265,7 +265,9 @@ impl Overlay {
     }
 
     fn liquid_surfaces(&self) -> impl Iterator<Item = &Surface> {
-        self.bar.iter().map(|b| &b.1)
+        self.bar
+            .iter()
+            .map(|b| &b.1)
             .chain(self.buttons.iter().flatten())
             .chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten())
             .chain(self.leaving.iter().map(|l| &l.0))
@@ -273,9 +275,7 @@ impl Overlay {
     }
 
     fn liquid_bounds(&self, now: Instant) -> Option<[i32; 4]> {
-        self.liquid_surfaces().map(|s| s.glass.shape(now).liquid_bounds()).reduce(|a, b| {
-            [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
-        })
+        self.liquid_surfaces().map(|s| s.glass.shape(now).liquid_bounds()).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
     }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
@@ -302,21 +302,9 @@ impl Overlay {
                 let _ = gpu.borrow_mut().poll_monitor(mon, self.wall_fallback.as_ref(), now, self.liquid_bounds(now));
                 self.last_capture_poll = Some(now);
                 self.liquid_style_gen = self.liquid_style_gen.wrapping_add(1).max(1);
-                let params = LiquidParams::from_look(
-                    st.pal.dark,
-                    st.cfg.look.glass == GlassMode::Frosted,
-                    st.cfg.look.tint,
-                    st.cfg.look.refraction,
-                    st.pal.accent,
-                );
+                let params = LiquidParams::from_look(st.pal.dark, st.cfg.look.glass == GlassMode::Frosted, st.cfg.look.tint, st.cfg.look.refraction, st.pal.accent);
                 self.liquid_active = true;
-                Backdrop::Liquid(LiquidStyle {
-                    gpu,
-                    monitor: mon,
-                    params,
-                    scale: self.scale,
-                    style_gen: self.liquid_style_gen,
-                })
+                Backdrop::Liquid(LiquidStyle { gpu, monitor: mon, params, scale: self.scale, style_gen: self.liquid_style_gen })
             } else {
                 win::exclude_from_capture(self.show, false);
                 self.liquid_active = false;
@@ -339,7 +327,9 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.buttons.iter_mut().flatten()).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in
+            self.bar.iter_mut().map(|b| &mut b.1).chain(self.buttons.iter_mut().flatten()).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -473,11 +463,13 @@ impl Overlay {
         // Work area is in desktop pixels. Keep coordinates local to this overlay,
         // including when the monitor sits to the left or above the primary screen.
         let (spotlight, power) = if matches!(&panel, Some(p) if p.what == What::Start) {
-            let work = smooth_platform::taskbar::work_area(self.m.id).map(|(x, y, right, bottom)| {
-                let (x, y) = self.desktop_point(x, y);
-                let (r, b) = self.desktop_point(right, bottom);
-                rect(x, y, r - x, b - y)
-            }).unwrap_or(rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
+            let work = smooth_platform::taskbar::work_area(self.m.id)
+                .map(|(x, y, right, bottom)| {
+                    let (x, y) = self.desktop_point(x, y);
+                    let (r, b) = self.desktop_point(right, bottom);
+                    rect(x, y, r - x, b - y)
+                })
+                .unwrap_or(rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
             let mut field = layout::spotlight(st, cx.ctx, work, cx.scale);
             let power = menu.as_ref().filter(|p| p.what == What::Menu(Menu::Power)).map(|p| layout::spotlight_power(work, &mut field, views::size(st, &sh, cx.ctx, &p.what)));
             (Some(field), power)
@@ -502,9 +494,7 @@ impl Overlay {
         let sheet_anchor = if spotlight.is_some() { (0.0, 0.0) } else { (0.5, 0.5) };
         let menu_anchor = if power.is_some() { (1.0, 0.0) } else { (0.0, 0.0) };
         let buttons = self.buttons.iter_mut().zip(StartButton::ALL).map(|(slot, b)| {
-            let want = spotlight.filter(|_| !views::start::searching(st)).map(|r| Panel {
-                what: What::StartButton(b), monitor: cx.ctx.monitor, from: views::start::button_rect(r, b),
-            });
+            let want = spotlight.filter(|_| !views::start::searching(st)).map(|r| Panel { what: What::StartButton(b), monitor: cx.ctx.monitor, from: views::start::button_rect(r, b) });
             (slot, want, (0.5, 0.5))
         });
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), sheet_anchor)];
@@ -990,7 +980,9 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.buttons.iter_mut().flatten()).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in
+            self.bar.iter_mut().map(|b| &mut b.1).chain(self.buttons.iter_mut().flatten()).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {
