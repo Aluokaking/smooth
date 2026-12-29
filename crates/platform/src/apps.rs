@@ -411,20 +411,39 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
-pub fn launch(id: &str, admin: bool) -> bool {
+/// Resolve once. Retrying after the shell accepted a launch can open two windows,
+/// and retrying a cancelled elevation would prompt twice.
+fn launch_target(id: &str, shortcut: Option<&str>, admin: bool) -> (String, String, bool) {
     if id.starts_with("steam:") {
-        return crate::util::open(id);
+        return (id.into(), String::new(), false);
     }
-    let direct = id.contains(":\\");
-    if admin && !direct {
+    let direct = id.contains(":\\") || id.starts_with("\\\\");
+    // Packaged apps use their AppsFolder identity. For a desktop pin let
+    // Windows interpret the link itself, unless it has since been removed.
+    if direct || !id.contains('!') {
+        if let Some(file) = shortcut.filter(|s| {
+            let path = Path::new(s);
+            path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) && path.is_file()
+        }) {
+            return (file.into(), String::new(), admin);
+        }
+    }
+    if direct {
+        return (id.into(), String::new(), admin);
+    }
+    if admin {
         // Only a real program can be started as administrator.
         let (target, args) = behind(id);
         if !target.is_empty() {
-            return crate::util::run(&target, &args, true);
+            return (target, args, true);
         }
-        return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+    (format!("shell:AppsFolder\\{id}"), String::new(), admin)
+}
+
+pub fn launch(id: &str, shortcut: Option<&str>, admin: bool) -> bool {
+    let (target, args, elevate) = launch_target(id, shortcut, admin);
+    crate::util::run(&target, &args, elevate)
 }
 
 /// What is pinned to the Windows taskbar, in its order.
@@ -620,6 +639,34 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_pins_use_the_link_until_it_disappears() {
+        let path = std::env::temp_dir().join(format!("smooth-launch-{}.LNK", std::process::id()));
+        let file = path.to_string_lossy();
+        std::fs::write(&path, []).unwrap();
+        for admin in [false, true] {
+            assert_eq!(launch_target("Player.Desktop", Some(&file), admin), (file.to_string(), String::new(), admin));
+            assert_eq!(launch_target(&file, None, admin), (file.to_string(), String::new(), admin));
+        }
+        let package = "Calculator_123!App";
+        assert_eq!(launch_target(package, Some(&file), false), (format!("shell:AppsFolder\\{package}"), String::new(), false));
+        let game = "steam://rungameid/10";
+        assert_eq!(launch_target(game, Some(&file), true), (game.into(), String::new(), false));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(launch_target("Player.Desktop", Some(&file), false), (r"shell:AppsFolder\Player.Desktop".into(), String::new(), false));
+        let exe = r"C:\Programs\Player.exe";
+        assert_eq!(launch_target(exe, Some(&file), true), (exe.into(), String::new(), true));
+    }
+    #[test]
+    fn the_launch_worker_has_a_single_threaded_apartment() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::util::shell_thread("launch test", move || {
+            let (mut apartment, mut qualifier) = (APTTYPE::default(), APTTYPEQUALIFIER::default());
+            unsafe { CoGetApartmentType(&mut apartment, &mut qualifier).unwrap() };
+            tx.send(apartment).unwrap();
+        });
+        assert!(matches!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), APTTYPE_STA | APTTYPE_MAINSTA));
+    }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };

@@ -501,8 +501,17 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
-        util::thread("launch", move || {
-            apps::launch(&id, admin);
+        let shortcut = if self.st.pins().contains(&id) {
+            let apps: Vec<_> = self.st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+            smooth_core::tasks::pin_file(&id, &self.st.shortcuts, &apps).map(str::to_owned)
+        } else {
+            None
+        };
+        let link = self.link.clone();
+        util::shell_thread("launch", move || {
+            if !apps::launch(&id, shortcut.as_deref(), admin) {
+                link.send(jobs::Msg::LaunchFailed(id));
+            }
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

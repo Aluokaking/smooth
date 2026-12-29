@@ -1093,6 +1093,7 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
+            Msg::LaunchFailed(id) => self.starting.retain(|s| s.0 != id),
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
