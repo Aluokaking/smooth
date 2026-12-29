@@ -328,7 +328,7 @@ pub fn user_name() -> String {
 }
 
 pub mod session {
-    //! Lock, sleep, sign out, restart, shut down.
+    //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
@@ -356,6 +356,15 @@ pub mod session {
             let r = AdjustTokenPrivileges(t, false, Some(&p), 0, None, None);
             let _ = CloseHandle(t);
             r
+        }
+    }
+    pub fn can_suspend(hibernate: bool) -> bool {
+        unsafe {
+            if hibernate {
+                IsPwrHibernateAllowed()
+            } else {
+                IsPwrSuspendAllowed()
+            }
         }
     }
     pub fn suspend(hibernate: bool) {

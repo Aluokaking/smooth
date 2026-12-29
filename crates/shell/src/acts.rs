@@ -259,6 +259,10 @@ impl App {
             }
 
             Act::Session(s) => {
+                // Power policy can change while the menu is open.
+                if !s.available() {
+                    return self.say(tr("Power"), tr("Not available"));
+                }
                 self.close(false);
                 self.save();
                 match s {

@@ -158,6 +158,16 @@ pub enum Session {
     ShutDown,
 }
 
+impl Session {
+    pub fn available(self) -> bool {
+        match self {
+            Self::Sleep => os::util::session::can_suspend(false),
+            Self::Hibernate => os::util::session::can_suspend(true),
+            _ => true,
+        }
+    }
+}
+
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 

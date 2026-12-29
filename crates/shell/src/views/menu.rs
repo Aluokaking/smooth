@@ -32,7 +32,10 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, disabled: false, submenu: false });
+    let i = |glyph, label: &str, act| {
+        let disabled = matches!(act, Act::Session(s) if !s.available());
+        Some(Item { glyph, label: label.into(), act, bad: false, disabled, submenu: false })
+    };
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, disabled: false, submenu: false });
     match m {
         Menu::App(id) => {
@@ -234,6 +237,12 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.icon(i.glyph, place, if *m == Menu::Power { 16.0 } else { 14.0 }, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if i.disabled && *m == Menu::Power {
+            let hint = tr("Not available");
+            let width = (ui.p.measure(hint, 11.5, 400) + 2.0).min(q.w * 0.55);
+            ui.right(hint, q.cut_right(width), 11.5, 400, c.faint);
+            q.cut_right(4.0);
+        }
         if i.submenu {
             let chev = q.cut_right(14.0);
             ui.p.icon(g::RIGHT, chev, 11.0, c.dim);
@@ -251,7 +260,12 @@ mod tests {
     fn power_actions_require_an_explicit_menu_choice() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
-        let actions = items(&st, 0, &Menu::Power).into_iter().flatten().map(|i| i.act).collect::<Vec<_>>();
+        let rows = items(&st, 0, &Menu::Power);
+        for row in rows.iter().flatten() {
+            let Act::Session(s) = row.act else { panic!("Unexpected power item") };
+            assert_eq!(row.disabled, !s.available());
+        }
+        let actions = rows.into_iter().flatten().map(|i| i.act).collect::<Vec<_>>();
         assert!(matches!(
             actions.as_slice(),
             [Act::Session(Session::Lock), Act::Session(Session::Sleep), Act::Session(Session::Hibernate), Act::Session(Session::Restart), Act::Session(Session::ShutDown),]
