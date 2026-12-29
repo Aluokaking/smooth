@@ -24,6 +24,7 @@ pub mod jumps;
 pub mod keyboard;
 pub mod keys;
 pub mod media;
+pub mod native_menu;
 pub mod net;
 pub mod night;
 pub mod notify;

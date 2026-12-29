@@ -18,6 +18,7 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    disabled: bool,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -45,9 +46,9 @@ pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, disabled: false });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, disabled: false });
+    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false, disabled: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -140,7 +141,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, disabled: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -314,6 +315,33 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
+        Menu::NativeTray => {
+            let Some(nm) = &st.native_menu else { return vec![] };
+            let mut v = vec![];
+            if !nm.path.is_empty() {
+                v.push(i(g::BACK, tr("Back"), Act::NativeMenuBack));
+                v.push(None);
+            }
+            for item in nm.current_items() {
+                if item.separator {
+                    v.push(None);
+                    continue;
+                }
+                let glyph = if item.checked { g::CHECK } else { NONE };
+                let has_sub = !item.submenu.is_empty();
+                let act = if item.disabled {
+                    Act::None
+                } else if has_sub {
+                    Act::NativeMenuEnter(item.index)
+                } else {
+                    let mut path = nm.path.clone();
+                    path.push(item.index);
+                    Act::NativeMenuPick(path)
+                };
+                v.push(Some(Item { glyph, label: item.label.clone(), act, bad: false, disabled: item.disabled }));
+            }
+            v
+        }
         Menu::SpotPower => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), if st.can_sleep { Act::Session(Session::Sleep) } else { Act::None }),
@@ -458,7 +486,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     } else {
         height(first, row_height(ctx, first))
     };
-    ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
+    ((w.ceil() + 54.0) * cols as f32 + if *m == Menu::NativeTray { 32.0 } else { 14.0 }, h + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -498,15 +526,19 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        if matches!(i.act, Act::None) && matches!(i.glyph, g::MOON | g::HIBERNATE) {
+        if i.disabled || matches!(i.act, Act::None) && matches!(i.glyph, g::MOON | g::HIBERNATE) {
             let mut q = r.inset(11.0, 0.0);
             ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, c.faint);
             q.cut_left(12.0);
             ui.text(&i.label, q, 13.0, 400, c.faint);
             continue;
         }
+        let nested = matches!(i.act, Act::NativeMenuEnter(_));
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
+        if nested {
+            ui.p.icon(g::RIGHT, q.cut_right(16.0), 12.0, c.dim);
+        }
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {

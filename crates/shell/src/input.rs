@@ -728,7 +728,8 @@ impl App {
             self.set_field(None);
         }
         // A tray right-click hands focus over on release, after the click is confirmed.
-        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
+        let mirrored = slot == Slot::Menu && self.st.native_menu.is_some();
+        if !mirrored && (button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_))) {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
@@ -739,7 +740,9 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
-        win::capture(Some(h));
+        if !mirrored {
+            win::capture(Some(h));
+        }
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
@@ -800,7 +803,9 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
-        win::capture(None);
+        if !(matches!(grab, Grab::Press { slot: Slot::Menu, .. }) && self.st.native_menu.is_some()) {
+            win::capture(None);
+        }
         match grab {
             Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);

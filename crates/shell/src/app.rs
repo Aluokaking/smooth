@@ -138,6 +138,7 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    NativeMenu,
     /// The Start menu of Windows is there although the key is ours.
     Start,
     /// Has a program done something about the click on its message?
@@ -149,6 +150,8 @@ struct TrayMenu {
     pid: u32,
     input: isize,
     focus: MenuFocus,
+    mirror: Option<(isize, (f32, f32))>,
+    deadline: Instant,
 }
 
 /// How often painting is tried again after it failed, with twice the time in between each time: a minute in all. After
@@ -334,6 +337,7 @@ pub struct App {
     pub before: isize,
     active: bool,
     tray_menu: Option<TrayMenu>,
+    pub native_mouse_guard: Option<os::native_menu::MouseGuard>,
     passing: Option<Passing>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
@@ -524,6 +528,7 @@ impl App {
             passing: None,
             active: false,
             tray_menu: None,
+            native_mouse_guard: None,
             covered: vec![],
             reached: vec![],
             revealed: None,
@@ -759,6 +764,7 @@ impl App {
             }
         }
         self.check_focus();
+        self.sync_native_menu_guard();
         self.demand();
         self.aim();
         crate::uia::publish(self);
@@ -1161,6 +1167,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::NativeMenu => self.poll_native_menu(),
             Tick::Start => self.replace_start(),
             Tick::Answer => {
                 if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
@@ -1951,6 +1958,7 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::NativeMenuMouse(e) => self.native_menu_mouse(e),
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -2925,6 +2933,13 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        self.native_mouse_guard = None;
+        if let Some(nm) = self.st.native_menu.take() {
+            self.cancel(Tick::NativeMenu);
+            if os::native_menu::is_alive(nm.menu.menu_hwnd) {
+                os::native_menu::cancel(nm.menu.menu_hwnd, nm.menu.owner_hwnd);
+            }
+        }
         if self.shown.menu.take().is_some() {
             self.show_focus(None);
             self.dirty |= topic::VIEW;
@@ -3154,7 +3169,7 @@ impl App {
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
-    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {
+    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32, mirror: Option<(isize, (f32, f32))>) {
         if pid == 0 || self.run.hands_off {
             return;
         }
@@ -3162,10 +3177,101 @@ impl App {
         if panel && wins::foreground() != input {
             win::focus(input);
         }
-        self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
+        if self.st.native_menu.is_some() {
+            self.close_menu();
+        }
+        self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting, mirror, deadline: Instant::now() + Duration::from_millis(500) });
+        if mirror.is_some() {
+            self.later(Tick::NativeMenu, 5);
+        }
         self.make_way(0);
         // On the bar nothing waits to be closed, so a slow program may take its time.
         self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+    }
+
+    fn poll_native_menu(&mut self) {
+        if let Some(nm) = &self.st.native_menu {
+            if !smooth_platform::native_menu::is_alive(nm.menu.menu_hwnd) {
+                self.native_mouse_guard = None;
+                self.st.native_menu = None;
+                self.close_menu();
+                return;
+            }
+            self.later(Tick::NativeMenu, 100);
+            return;
+        }
+        let Some(menu) = &mut self.tray_menu else { return };
+        let Some((monitor, (x, y))) = menu.mirror else { return };
+        if let Some(native) = smooth_platform::native_menu::capture_for_pid(menu.pid, menu.window) {
+            menu.mirror = None;
+            self.st.native_menu = Some(NativeTrayMenu { menu: native, path: vec![] });
+            self.shown.tip = None;
+            self.cancel(Tick::Tip);
+            self.show_focus(None);
+            self.shown.menu = Some(Panel { what: What::Menu(Menu::NativeTray), monitor, from: rect(x, y, 0.0, 0.0) });
+            self.dirty |= topic::VIEW;
+            self.later(Tick::NativeMenu, 100);
+            return;
+        }
+        if Instant::now() < menu.deadline {
+            self.later(Tick::NativeMenu, 8);
+        }
+    }
+
+    fn sync_native_menu_guard(&mut self) {
+        let Some(p) = &self.shown.menu else {
+            self.native_mouse_guard = None;
+            return;
+        };
+        if self.st.native_menu.is_none() || !matches!(p.what, What::Menu(Menu::NativeTray)) {
+            self.native_mouse_guard = None;
+            return;
+        }
+        let Some(s) = self.screen(p.monitor) else { return };
+        let Some(surf) = s.surface(Slot::Menu) else { return };
+        let r = [
+            s.m.x + (surf.rect.x * s.scale).floor() as i32,
+            s.m.y + (surf.rect.y * s.scale).floor() as i32,
+            s.m.x + (surf.rect.right() * s.scale).ceil() as i32,
+            s.m.y + (surf.rect.bottom() * s.scale).ceil() as i32,
+        ];
+        if let Some(guard) = &self.native_mouse_guard {
+            guard.set_rect(r);
+        } else {
+            self.native_mouse_guard = smooth_platform::native_menu::MouseGuard::start(r, self.link.post(Msg::NativeMenuMouse));
+            if self.native_mouse_guard.is_none() {
+                self.close_menu();
+            }
+        }
+    }
+
+    fn native_menu_mouse(&mut self, ev: smooth_platform::native_menu::MouseEvent) {
+        use smooth_platform::native_menu::MouseEvent;
+        if self.st.native_menu.is_none() {
+            self.native_mouse_guard = None;
+            return;
+        }
+        let input = self.shown.menu.as_ref().and_then(|p| self.screen(p.monitor)).map(|s| s.input);
+        match ev {
+            MouseEvent::Move(x, y) => {
+                if let Some(h) = input {
+                    self.input(Ev::Move(h, x, y));
+                }
+            }
+            MouseEvent::LeftDown(x, y) => {
+                if let Some(h) = input {
+                    self.input(Ev::Press(h, win::Button::Left, x, y));
+                }
+            }
+            MouseEvent::LeftUp(x, y) => {
+                if let Some(h) = input {
+                    self.input(Ev::Release(h, win::Button::Left, x, y));
+                }
+            }
+            MouseEvent::RightDown(_, _) | MouseEvent::Outside => {
+                self.close_menu();
+            }
+        }
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -3181,6 +3287,9 @@ impl App {
     fn clear_tray_menu(&mut self) {
         self.tray_menu = None;
         self.cancel(Tick::TrayMenu);
+        if self.st.native_menu.is_none() {
+            self.cancel(Tick::NativeMenu);
+        }
         self.make_way(0);
     }
     /// What a tray icon opens may lie where the bar is, and not all of it stays on top by itself. The bar goes below it, but
@@ -3712,6 +3821,7 @@ impl App {
     }
 
     pub fn quit(&mut self) {
+        self.close_menu();
         self.quit = true;
     }
     fn leave(&mut self) {

@@ -101,7 +101,7 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        let chosen = at.slot == Slot::Menu && !matches!(a, Act::NativeMenuEnter(_) | Act::NativeMenuBack | Act::NativeMenuPick(_));
         if chosen {
             self.close_menu();
         }
@@ -642,6 +642,27 @@ impl App {
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
+            Act::NativeMenuEnter(idx) => {
+                if let Some(nm) = &mut self.st.native_menu {
+                    nm.path.push(idx);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::NativeMenuBack => {
+                if let Some(nm) = &mut self.st.native_menu {
+                    nm.path.pop();
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::NativeMenuPick(path) => {
+                self.native_mouse_guard = None;
+                let nm = self.st.native_menu.take();
+                self.close_menu();
+                if let Some(nm) = nm {
+                    smooth_platform::native_menu::invoke(nm.menu.menu_hwnd, nm.menu.pid, path);
+                }
+            }
+
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => {
@@ -956,7 +977,7 @@ impl App {
             let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
-                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t), (c == tray::Click::Right).then_some((at.monitor, point)));
             }
             tray::click(&t, c, x, y, place);
         }

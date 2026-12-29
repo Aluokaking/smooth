@@ -133,6 +133,7 @@ pub enum Menu {
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
     /// A program that may have nothing but its icon in the notification area.
+    NativeTray,
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
@@ -385,6 +386,9 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    NativeMenuPick(Vec<u32>),
+    NativeMenuEnter(u32),
+    NativeMenuBack,
     Wallpaper(String),
     ScreenDay(i64),
     RunDialog,
@@ -733,6 +737,7 @@ pub struct State {
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
+    pub native_menu: Option<NativeTrayMenu>,
     pub tray_drag: Option<TrayDrag>,
 
     pub weather: Option<Weather>,
@@ -852,6 +857,25 @@ pub struct NoteRow {
     /// All of that sender are listed.
     pub open: bool,
 }
+#[derive(Clone, Debug)]
+pub struct NativeTrayMenu {
+    pub menu: os::native_menu::Menu,
+    pub path: Vec<u32>,
+}
+
+impl NativeTrayMenu {
+    pub fn current_items(&self) -> &[os::native_menu::Item] {
+        let mut items = self.menu.items.as_slice();
+        for &idx in &self.path {
+            match items.iter().find(|it| it.index == idx && !it.submenu.is_empty()) {
+                Some(found) => items = found.submenu.as_slice(),
+                None => return &[],
+            }
+        }
+        items
+    }
+}
+
 impl State {
     pub fn spotlight(&self) -> bool {
         self.cfg.search.start_at == smooth_core::config::StartAt::Spotlight
@@ -944,6 +968,7 @@ impl State {
             keys: None,
             bright: None,
             tray: vec![],
+            native_menu: None,
             tray_drag: None,
             weather: None,
             forecast: 0,
