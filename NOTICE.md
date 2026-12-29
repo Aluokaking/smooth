@@ -25,9 +25,12 @@ This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
   at 40% of the work area height, adjusted to fit shorter screens. Circular buttons open the clipboard,
   settings and a power menu. The power button only opens the menu, which disables sleep or hibernation
   when Windows reports it unavailable. Typing expands the search results. The original Start layouts
-  remain available from Settings. The bar can omit the pill.
+  remain available from Settings. The bar can omit the pill. Opening Spotlight also reveals the
+  auto-hidden bar on that screen and keeps the results clear of it.
 - **Icons and search.** Removed unwanted icon borders, added fallbacks for blank icons, merged
-  duplicate app and file results, and filtered maintenance shortcuts from search.
+  duplicate app and file results, and filtered maintenance shortcuts from search. Added bounded
+  discovery of portable apps and shortcuts in desktop folders, Start menu shortcuts and Windows
+  App Paths. Search also recognises names typed with different spacing and separators.
 - **Menus and controls.** Refined native notification-area menus, keyboard navigation, panel layout
   and animations. Localized the new controls and kept upstream Bluetooth, vertical bars and widgets.
 - **Launching apps.** Removed inherited `ELECTRON_RUN_AS_NODE` at startup. Desktop pins keep

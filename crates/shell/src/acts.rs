@@ -820,7 +820,10 @@ impl App {
     }
     /// The same for some windows, front to back, and the picture they share.
     fn turn_to(&mut self, id: &str, w: &[isize]) {
-        let front = w.iter().position(|h| *h == self.st.active);
+        // Smooth retains the previous active window while Spotlight has focus. Clicking
+        // its icon should return to that window, even if it was in front before Start.
+        let spotlight = self.st.spotlight() && self.panel() == Some(&What::Start);
+        let front = w.iter().position(|h| *h == self.st.active && !spotlight);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {

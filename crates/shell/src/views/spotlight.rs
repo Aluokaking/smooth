@@ -23,16 +23,20 @@ pub fn searching(st: &State) -> bool {
 }
 
 /// Keep the field still as results arrive, leaving room for at least one row.
-pub fn top(height: f32) -> f32 {
-    (height * 0.40).min((height - MARGIN - CHROME - ROW).max(0.0))
+pub fn top(height: f32, preferred: f32) -> f32 {
+    preferred.clamp(0.0, (height - MARGIN - CHROME - ROW).max(0.0))
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    size_at(st, ctx, top(ctx.h, ctx.h * 0.40))
+}
+
+pub fn size_at(st: &State, ctx: Ctx, y: f32) -> (f32, f32) {
     let width = ctx.w - 2.0 * MARGIN;
     if !searching(st) {
         return (460.0_f32.min(width - BUTTONS_WIDTH).max(HEIGHT), HEIGHT);
     }
-    let room = ctx.h - top(ctx.h) - MARGIN;
+    let room = ctx.h - y - MARGIN;
     let rows = ((room - CHROME) / ROW).floor().clamp(1.0, 7.0);
     let height = CHROME + ROW * (st.results.len() as f32).clamp(1.0, rows);
     (610.0_f32.min(width), height.min(room.max(HEIGHT)))

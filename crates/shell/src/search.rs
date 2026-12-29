@@ -144,7 +144,7 @@ fn auxiliary(name: &str, target: &str) -> bool {
     name.split(|c: char| !c.is_alphanumeric()).any(|word| tools.contains(&word))
         || ["odbc data sources", "add a new tap", "application verifier", "memory diagnostic", "read me"].iter().any(|s| name.starts_with(s))
         || ["卸载", "使用手册", "帮助文档", "诊断工具", "修复工具", "自述文件"].iter().any(|s| name.contains(s))
-        || exe.starts_with("unins") && exe.ends_with(".exe")
+        || smooth_platform::apps::installer(std::path::Path::new(&exe))
         || matches!(exe.as_str(), "odbcad32.exe" | "appverif.exe" | "mdsched.exe")
 }
 
@@ -202,9 +202,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let score = |name: &str| search::score(q, name).max(mistaken(name));
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
+    let aliases = search::app_aliases(q);
     let mut matches = Vec::new();
     for a in &st.apps {
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
+        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)).max(aliases(&a.name, &a.target, &a.id)) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             if !auxiliary(&a.name, &a.target) || a.name.eq_ignore_ascii_case(q) {
@@ -304,7 +305,15 @@ pub fn habit(h: &Hit) -> Option<&str> {
     }
 }
 fn sort(v: &mut Vec<Hit>) {
-    let mut paths = HashSet::new();
+    // Windows Search can return a portable executable as a file after it has
+    // already appeared as an app. Only suppress the identical launch path.
+    let mut paths: HashSet<_> = v
+        .iter()
+        .filter_map(|h| match &h.act {
+            Act::Launch(id) if id.contains(":\\") => Some(id.to_lowercase()),
+            _ => None,
+        })
+        .collect();
     v.retain(|h| match &h.icon {
         IconRef::File(p) => paths.insert(p.to_lowercase()),
         _ => true,
@@ -427,6 +436,32 @@ mod tests {
         assert!(!results(&st, "windows notepad").iter().any(|h| h.title == "Notepad"), "only what belongs to Windows");
     }
     #[test]
+    fn portable_apps_match_across_separators_and_filename_words() {
+        let mut st = state();
+        let exe = r"C:\Desktop\04_社交与语音\JKLink-v3.8.exe";
+        st.apps.push(App { id: exe.into(), name: "JKLink-v3.8".into(), target: exe.into(), ..Default::default() });
+        for q in ["jk", "jk link", "jklink", "jk-link", "JK_LINK", "link jk", "jk-link v38"] {
+            let first = &results(&st, q)[0];
+            assert_eq!(first.title, "JKLink-v3.8", "{q}");
+            assert_eq!(habit(first), Some(exe));
+            assert!(matches!(&first.icon, IconRef::App(id) if id == exe));
+        }
+        let app = st.apps.last_mut().unwrap();
+        app.name = "Voice Chat".into();
+        for q in ["voicechat", "voice-chat", "chat jk", "jk link", "jk-link"] {
+            assert_eq!(results(&st, q)[0].title, "Voice Chat", "{q}");
+        }
+        for q in ["jk unrelated", "社交 jk", "jk+link"] {
+            assert!(!results(&st, q).iter().any(|h| h.title == "Voice Chat"), "{q}");
+        }
+    }
+    #[test]
+    fn a_localised_app_can_be_found_by_its_registered_name() {
+        let mut st = state();
+        st.apps.push(App { id: "BiliBiliPC".into(), name: "哔哩哔哩".into(), target: r"C:\Program Files\bilibili\哔哩哔哩.exe".into(), ..Default::default() });
+        assert_eq!(results(&st, "bilibili")[0].title, "哔哩哔哩");
+    }
+    #[test]
     fn a_program_is_found_by_its_file() {
         let mut st = state();
         for (id, name, target) in [("git", "Git CMD", r"C:\Git\git-cmd.exe"), ("cmd", "Eingabeaufforderung", r"C:\Windows\System32\cmd.exe"), ("chat", "Chat", r"C:\Chat\Update.exe")] {
@@ -498,6 +533,18 @@ mod tests {
             assert!(auxiliary(name, ""), "{name}");
         }
         assert!(!auxiliary("Helper Studio", ""));
+    }
+
+    #[test]
+    fn the_file_index_cannot_repeat_a_portable_app() {
+        let mut st = state();
+        let id = r"C:\Desktop\Tools\Portable.exe";
+        st.apps.push(App { id: id.into(), name: "Portable".into(), target: id.into(), ..Default::default() });
+        st.results = results(&st, "portable");
+        let file = |path: &str| smooth_platform::files::Hit { name: "Portable.exe".into(), path: path.to_string(), folder: false };
+        files(&mut st, "portable", &[file(&id.to_lowercase()), file(r"D:\Other\Portable.exe")]);
+        assert!(matches!(st.results[0].act, Act::Launch(_)));
+        assert_eq!(st.results.iter().filter(|h| matches!(h.icon, IconRef::File(_))).count(), 1);
     }
 
     #[test]

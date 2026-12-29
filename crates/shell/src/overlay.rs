@@ -162,6 +162,18 @@ pub struct Scene {
     pub middle: bool,
     pub news: bool,
 }
+impl Scene {
+    pub fn with_panels(mut self, shown: &Shown, monitor: isize) -> Self {
+        match shown.panel.as_ref().filter(|p| p.monitor == monitor).map(|p| &p.what) {
+            Some(What::Shot) => self.news = true,
+            Some(w) if in_the_middle(w) => self.middle = true,
+            // Start keeps the bar clickable even when its search field floats in the centre.
+            Some(_) => self.used = true,
+            None => self.used |= shown.menu.as_ref().is_some_and(|p| p.monitor == monitor),
+        }
+        self
+    }
+}
 impl Side {
     pub fn of(s: Scene) -> Side {
         match s {
@@ -777,6 +789,7 @@ impl Overlay {
                 })
                 .unwrap_or(rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
             let mut field = layout::spotlight(st, cx.ctx, work, cx.scale);
+            let work = layout::spotlight_work(st, cx.ctx, work);
             let power = menu.as_ref().filter(|p| p.what == What::Menu(Menu::SpotPower)).map(|p| layout::spotlight_power(work, &mut field, views::size(st, &sh, cx.ctx, &p.what)));
             (Some(field), power)
         } else {
@@ -1790,6 +1803,22 @@ mod tests {
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }
+    }
+    #[test]
+    fn spotlight_only_holds_its_own_auto_hidden_bar() {
+        let away = Scene { away: true, ..Default::default() };
+        let mut shown = Shown::default();
+        let panel = |what| Some(Panel { monitor: 1, what, from: Rect::default() });
+        shown.panel = panel(What::Start);
+        assert_eq!(Side::of(away.with_panels(&shown, 1)), Side::Here);
+        assert_eq!(Side::of(away.with_panels(&shown, 2)), Side::Gone);
+        shown.panel = None;
+        assert_eq!(Side::of(away.with_panels(&shown, 1)), Side::Gone);
+        assert_eq!(Side::of(Scene { revealed: true, ..away }.with_panels(&shown, 1)), Side::Here);
+        shown.panel = panel(What::Calendar);
+        assert_eq!(Side::of(away.with_panels(&shown, 1)), Side::Here);
+        shown.panel = panel(What::Switcher);
+        assert_eq!(Side::of(away.with_panels(&shown, 1)), Side::Panel);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

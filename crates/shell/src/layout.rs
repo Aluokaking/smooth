@@ -250,15 +250,26 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
-/// Centre the idle row or the expanded card in this monitor's work area.
+/// An auto-hidden bar reserves no Windows work area. Only subtract the part still inside it.
+pub fn spotlight_work(st: &State, ctx: Ctx, work: Rect) -> Rect {
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let seat = edge.seat(screen, work);
+    let off = seat.off.max(inset(st, ctx.monitor));
+    edge.place(screen, Seat { off, deep: (seat.far() - off).max(1.0), ..seat })
+}
+
+/// Anchor at 40% of the original work area, limiting the results to the space above the bar.
 pub fn spotlight(st: &State, ctx: Ctx, work: Rect, scale: f32) -> Rect {
     use crate::views::spotlight as start;
-    let (w, h) = start::size(st, Ctx { w: work.w, h: work.h, ..ctx });
+    let preferred = work.y + work.h * 0.40;
+    let work = spotlight_work(st, ctx, work);
+    let y = start::top(work.h, preferred - work.y);
+    let (w, h) = start::size_at(st, Ctx { w: work.w, h: work.h, ..ctx }, y);
     let buttons = if start::searching(st) { 0.0 } else { start::BUTTONS_WIDTH };
     // Snap one margin in physical pixels and mirror it. Rounding the two edges
     // independently can put the extra pixel on opposite sides as the row opens.
     let margin = ((work.w - w - buttons) * 0.5 * scale).round() / scale;
-    rect(work.x + margin, work.y + start::top(work.h), work.w - 2.0 * margin - buttons, h)
+    rect(work.x + margin, work.y + y, work.w - 2.0 * margin - buttons, h)
 }
 
 /// On short screens lift the row just enough to keep the menu below its button.
@@ -313,6 +324,32 @@ mod tests {
             assert_eq!(panel.y, row.y);
             assert_eq!(panel.x - area.x, area.right() - panel.right());
             assert!(panel.h > row.h && panel.bottom() <= area.bottom() - MARGIN * scale);
+        }
+    }
+
+    #[test]
+    fn spotlight_clears_the_revealed_bar_without_lowering_the_anchor() {
+        use crate::state::Field;
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            for height in [250.0, 540.0, 1080.0] {
+                let (ctx, mut st) = screen(720.0, height);
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.hide = smooth_core::config::Hide::Always;
+                let work = rect(0.0, 0.0, ctx.w, ctx.h);
+                let bounds = spotlight_work(&st, ctx, work);
+                assert_eq!(spotlight_work(&st, ctx, bounds), bounds);
+                let mut field = spotlight(&st, ctx, work, 1.0);
+                let menu = spotlight_power(bounds, &mut field, (210.0, 260.0));
+                assert!(menu.bottom() <= bounds.bottom() - MARGIN);
+                st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+                st.results = vec![crate::search::results(&st, "a")[0].clone(); 10];
+                let card = spotlight(&st, ctx, work, 1.0);
+                assert!(card.y >= bounds.y && card.bottom() <= bounds.bottom() - MARGIN);
+                assert!(card.x >= bounds.x && card.right() <= bounds.right());
+                if height >= 540.0 {
+                    assert_eq!(card.y, height * 0.40);
+                }
+            }
         }
     }
 

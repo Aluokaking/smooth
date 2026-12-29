@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
-    /// The name Windows knows it by, valid under `shell:AppsFolder`; a `steam:` link for games.
+    /// An AppsFolder identity, a direct path to a shortcut or program, or a Steam link.
     pub id: String,
     pub name: String,
     /// The program behind the shortcut, if there is one.
@@ -72,44 +72,164 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
         .collect()
 }
 
-/// The shortcuts on the desktop, the user's own and those for everybody.
-fn shortcuts(dir: &Path) -> Vec<PathBuf> {
-    let ours = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"));
-    let mut v: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(ours).collect();
-    v.sort();
-    v
-}
+const APP_PATHS: [(HKEY, &str); 3] = [
+    (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+    (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"),
+    (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths"),
+];
+
 fn desktops() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known_dir)
 }
-/// Many games put a shortcut there and none into the Start menu.
-fn on_desktop() -> Vec<(App, bool)> {
-    let found = desktops().flat_map(|d| shortcuts(&d)).filter_map(|path| {
-        let id = path.to_string_lossy().into_owned();
-        let app = App { name: path.file_stem()?.to_string_lossy().into_owned(), ..Default::default() };
-        if path.extension()?.eq_ignore_ascii_case("url") {
-            return starts_a_game(&crate::util::read(&path)?).then_some((App { id, ..app }, false));
+
+pub fn installer(path: &Path) -> bool {
+    let file = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    file.ends_with(".exe") && (file.starts_with("unins") || file.starts_with("vcredist") || ["setup", "installer", "uninstall"].iter().any(|s| file.contains(s)))
+}
+
+fn skip_directory(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    matches!(name.as_str(), ".git" | "node_modules" | "target" | "__pycache__" | "venv" | ".venv")
+        || matches!(name.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ' ' | '-' | '_')), "installers" | "安装包与归档")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Location {
+    Desktop,
+    Start,
+}
+
+/// Visit shallow categories first. Bound both directory enumeration and the more expensive
+/// shell lookups per root, and never walk a junction into another tree.
+fn app_files(root: &Path, location: Location, skip: &[PathBuf]) -> Vec<PathBuf> {
+    use std::collections::VecDeque;
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT};
+
+    const MAX_FILES: usize = 1024;
+    let desktop = location == Location::Desktop;
+    let depth = if desktop { 3 } else { 6 };
+    let mut pending = VecDeque::from([(root.to_owned(), 0)]);
+    let mut left = 8192;
+    let mut files = vec![];
+    while let Some((dir, level)) = pending.pop_front() {
+        if left == 0 || files.len() == MAX_FILES {
+            break;
         }
-        let i = item(&id).ok()?.cast::<IShellItem2>().ok()?;
-        let target = prop(&i, &PKEY_Link_TargetParsingPath);
-        // Asking for a file on the network could wake a computer that sleeps.
-        let program = target.to_lowercase().ends_with(".exe") && !target.starts_with("\\\\") && Path::new(&target).is_file();
-        program.then(|| (App { id, target, ..app }, !prop(&i, &PKEY_Link_Arguments).is_empty()))
-    });
-    found.collect()
+        for entry in std::fs::read_dir(dir).into_iter().flatten().take(left) {
+            left -= 1;
+            let Ok(entry) = entry else { continue };
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE).0 != 0 {
+                continue;
+            }
+            let path = entry.path();
+            if meta.is_dir() {
+                if level < depth && !skip_directory(&path) && !skip.contains(&path) {
+                    pending.push_back((path, level + 1));
+                }
+                continue;
+            }
+            let Some(ext) = path.extension() else { continue };
+            if ext.eq_ignore_ascii_case("lnk")
+                || ext.eq_ignore_ascii_case("url")
+                || !desktop && ext.eq_ignore_ascii_case("appref-ms")
+                || desktop && ext.eq_ignore_ascii_case("exe") && !installer(&path)
+            {
+                files.push(path);
+                if files.len() == MAX_FILES {
+                    break;
+                }
+            }
+        }
+    }
+    // Stable snapshots for the watcher. Prefer links with their own icon and working directory.
+    files.sort();
+    files.sort_by_key(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+    files
+}
+
+fn local_exe(target: &str) -> bool {
+    target.get(1..3) == Some(":\\") && Path::new(target).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
+
+/// Preserve the file as the launch id. Resolve shortcuts only to identify the app.
+fn from_file(path: PathBuf) -> Option<(App, String)> {
+    let id = path.to_string_lossy().into_owned();
+    let app = App { name: path.file_stem()?.to_string_lossy().into_owned(), id, ..Default::default() };
+    let ext = path.extension()?;
+    if ext.eq_ignore_ascii_case("url") {
+        return starts_a_game(&crate::util::read(&path)?).then_some((app, String::new()));
+    }
+    if ext.eq_ignore_ascii_case("exe") {
+        return Some((App { target: app.id.clone(), ..app }, String::new()));
+    }
+    // Read the stored link directly. Asking Explorer for properties of every shortcut
+    // can make it look for missing targets or load slow shell extensions.
+    unsafe {
+        let link = shell_link(&app.id)?;
+        let mut buf = vec![0u16; 32_768];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let target = crate::util::text(&buf);
+        let program = Path::new(&target);
+        if !local_exe(&target) || installer(program) || !program.is_file() {
+            return None;
+        }
+        buf[0] = 0;
+        link.GetArguments(&mut buf).ok()?;
+        Some((App { target, ..app }, crate::util::text(&buf)))
+    }
+}
+
+fn app_paths() -> impl Iterator<Item = (App, String)> {
+    APP_PATHS.into_iter().flat_map(|(root, list)| {
+        crate::util::reg_keys_up_to(root, list, 1024).into_iter().filter_map(move |key| {
+            // RegGetValue expands REG_EXPAND_SZ. The default value, not "Path", names the program.
+            let value = reg_text(root, &format!(r"{list}\{key}"), "")?;
+            let target = value.trim().trim_matches('"').replace('/', "\\");
+            let path = Path::new(&target);
+            if !local_exe(&target) || installer(path) || !path.is_file() {
+                return None;
+            }
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            Some((App { id: target.clone(), name, target, ..Default::default() }, String::new()))
+        })
+    })
 }
 /// Launchers have addresses of their own, such as `com.epicgames.launcher://`. The games of Steam come from Steam.
 fn starts_a_game(url: &str) -> bool {
     let link = url.lines().find_map(|l| l.trim().strip_prefix("URL=")).unwrap_or_default().to_lowercase();
     link.split_once("://").is_some_and(|(scheme, _)| !matches!(scheme, "" | "http" | "https" | "file" | "ftp" | "steam"))
 }
-/// Without those that go by the name of a known app, or only start the program of one.
-fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> {
-    let same = |a: &str, b: &str| !a.is_empty() && a.to_lowercase() == b.to_lowercase();
-    let mut out: Vec<(App, bool)> = vec![];
-    for (a, args) in found {
-        if !known.iter().chain(&out).any(|(k, _)| same(&a.name, &k.name) || !args && same(&a.target, &k.target)) {
-            out.push((a, args));
+/// Resolve short names and aliases once on the apps worker. The original launch id stays intact.
+fn target_key(target: &str) -> Option<String> {
+    let path = target.trim().trim_matches('"').replace('/', "\\");
+    if !local_exe(&path) {
+        return None;
+    }
+    let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.into());
+    Some(real.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase())
+}
+
+/// Sources are in preference order. Keep distinct profiles of the same launcher.
+fn distinct(apps: impl IntoIterator<Item = (App, String)>) -> Vec<(App, bool)> {
+    use std::collections::{HashMap, HashSet};
+    let mut names = HashSet::new();
+    let mut programs: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut out = vec![];
+    for (app, args) in apps {
+        let name = app.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let args = args.trim();
+        if let Some(key) = target_key(&app.target) {
+            let seen = programs.entry(key).or_default();
+            // A bare exe adds nothing to an existing shortcut, even if the shortcut
+            // supplies startup flags (for example a browser's shortcut location).
+            if args.is_empty() && app.id == app.target && !seen.is_empty() || !seen.insert(args.to_owned()) {
+                continue;
+            }
+        }
+        if names.insert(name) {
+            out.push((app, !args.is_empty()));
         }
     }
     out
@@ -119,25 +239,14 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
 pub fn sort_into_folders(apps: &mut [App]) {
     // As Windows shows it, which can be in another language than on the disk.
     let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
-        for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
-            let p = f.path();
-            if f.file_type().is_ok_and(|t| t.is_dir()) {
-                if depth < 5 && !skip.contains(&p) {
-                    // Windows shows one level: what is in a folder of a folder is in the first one.
-                    let name = folder.map(str::to_string).or_else(|| shown(&p));
-                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
-                }
-            } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
-            }
-        }
-    }
-    // What starts with Windows is not in its list.
-    let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
     let mut out = vec![];
+    let skip = startup();
     for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
-        walk(&root, None, 0, &shown, &skip, &mut out);
+        for path in app_files(&root, Location::Start, &skip) {
+            // Windows shows only the first folder a shortcut is in.
+            let folder = path.strip_prefix(&root).ok().and_then(Path::parent).and_then(|p| p.iter().next()).and_then(|d| shown(&root.join(d)));
+            out.extend(shown(&path).map(|n| (n, folder)));
+        }
     }
     let homes = smooth_core::applist::homes(out);
     for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
@@ -145,9 +254,14 @@ pub fn sort_into_folders(apps: &mut [App]) {
     }
 }
 
-/// Everything in the Start menu's app list, and the programs on the desktop.
+/// What starts with Windows is not in its app list.
+fn startup() -> Vec<PathBuf> {
+    [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect()
+}
+
+/// AppsFolder first, then unregistered shortcuts, portable programs and App Paths.
 pub fn installed() -> Vec<App> {
-    let read = || -> Result<Vec<(App, bool)>> {
+    let read = || -> Result<Vec<(App, String)>> {
         unsafe {
             let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
             let list: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
@@ -168,26 +282,31 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
+                out.push((a, get(&PKEY_Link_Arguments)));
             }
             Ok(out)
         }
     };
-    let mut v = read().unwrap_or_default();
-    v.extend(new_ones(&v, on_desktop()));
-    let mut v = own_targets(v);
-    // Manuals and web links next to programs only get in the way.
-    v.retain(|a| {
+    let mut registered = read().unwrap_or_default();
+    // Prefer a stable Windows identity over a version-specific path. Ignore stale local
+    // programs before they can mask a working shortcut or a newer copy.
+    registered.sort_by_key(|(a, _)| a.id.starts_with('{') || a.id.contains(":\\"));
+    registered.retain(|(a, _)| {
         let t = a.target.to_lowercase();
-        !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
+        !(t.starts_with("http")
+            || a.id.starts_with("http")
+            || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e))
+            || local_exe(&t) && matches!(Path::new(&a.target).try_exists(), Ok(false)))
     });
-    // Old per-user shortcuts can survive a machine-wide update. Only probe local
-    // duplicates on this worker, never on the search/typing thread.
-    let mut counts = std::collections::HashMap::new();
-    for a in &v {
-        *counts.entry(a.name.to_lowercase()).or_insert(0usize) += 1;
-    }
-    v.retain(|a| counts[&a.name.to_lowercase()] == 1 || !a.target.to_lowercase().ends_with(".exe") || a.target.get(1..3) != Some(":\\") || !matches!(Path::new(&a.target).try_exists(), Ok(false)));
+    let skip = startup();
+    let start = [&FOLDERID_StartMenu, &FOLDERID_CommonStartMenu]
+        .into_iter()
+        .filter_map(known_dir)
+        .flat_map(|d| app_files(&d, Location::Start, &skip))
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")));
+    let desktop = desktops().flat_map(|d| app_files(&d, Location::Desktop, &[]));
+    let files = start.chain(desktop).filter_map(from_file);
+    let mut v = own_targets(distinct(registered.into_iter().chain(files).chain(app_paths())));
     let entries = Entries::new(entries());
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";
     for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
@@ -433,12 +552,20 @@ fn resource(path: &str, index: i32, px: i32) -> Option<Pixels> {
     }
 }
 
-/// Respect the shortcut's explicit resource (including negative resource IDs)
-/// before considering the executable. Loading a link does not resolve or launch it.
-fn link_icon(path: &str, px: i32) -> Option<Pixels> {
+/// Loading a link does not resolve or launch it.
+fn shell_link(path: &str) -> Option<IShellLinkW> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
+        Some(link)
+    }
+}
+
+/// Respect the shortcut's explicit resource (including negative resource IDs)
+/// before considering the executable.
+fn link_icon(path: &str, px: i32) -> Option<Pixels> {
+    unsafe {
+        let link = shell_link(path)?;
         let (mut buf, mut index) = (vec![0u16; 32_768], 0);
         link.GetIconLocation(&mut buf, &mut index).ok()?;
         let path = crate::util::text(&buf);
@@ -853,7 +980,7 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
 
 enum Source {
     Dir(HANDLE),
-    /// Files come and go there all day, so only the shortcuts among them are news.
+    /// Files come and go there all day, so only shortcuts and programs are news.
     Desktop(HANDLE, PathBuf, Vec<PathBuf>),
     Reg(HKEY, HANDLE),
 }
@@ -862,8 +989,8 @@ impl Source {
         Source::changes(path, subtree).map(Source::Dir)
     }
     fn desktop(path: PathBuf) -> Option<Source> {
-        let h = Source::changes(&path, false)?;
-        let there = shortcuts(&path);
+        let h = Source::changes(&path, true)?;
+        let there = app_files(&path, Location::Desktop, &[]);
         Some(Source::Desktop(h, path, there))
     }
     fn changes(path: &Path, subtree: bool) -> Option<HANDLE> {
@@ -890,7 +1017,7 @@ impl Source {
     /// Has something happened that matters?
     fn news(&mut self) -> bool {
         let Source::Desktop(_, path, was) = self else { return true };
-        let now = shortcuts(path);
+        let now = app_files(path, Location::Desktop, &[]);
         std::mem::replace(was, now) != *was
     }
     fn arm(&self) -> bool {
@@ -961,7 +1088,7 @@ pub fn watch(post: Post<()>) {
         }
         sources.extend(desktops().filter_map(Source::desktop));
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES), (HKEY_CURRENT_USER, TASKBAND)].into_iter().chain(LISTS) {
+        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES), (HKEY_CURRENT_USER, TASKBAND)].into_iter().chain(LISTS).chain(APP_PATHS) {
             sources.extend(Source::reg(root, path));
         }
         wait_loop(sources, None, post);
@@ -1036,18 +1163,67 @@ mod tests {
     }
     #[test]
     fn the_desktop_adds_only_what_is_new() {
-        let a = |n: &str, t: &str, args| (App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() }, args);
-        let known = [a("Launcher", r"D:\L\Launcher.exe", false), a("Mail", "", false)];
-        let found = vec![
-            a("Play the game", r"D:\G\Game.exe", false),
-            a("Start it", r"d:\l\launcher.exe", false),
-            a("mail", r"C:\M\m.exe", false),
-            a("Another profile", r"D:\L\Launcher.exe", true),
-            a("The game again", r"D:\G\Game.exe", false),
-            a("A link", "", false),
+        let a = |n: &str, t: &str, args: &str| (App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() }, args.to_string());
+        let known = [a("Launcher", r"D:\L\Launcher.exe", ""), a("Mail Client", "", "")];
+        let found = [
+            a("Play the game", r"D:\G\Game.exe", ""),
+            a("Start it", r#""d:/l/launcher.exe""#, ""),
+            a("mail  CLIENT", r"C:\M\m.exe", ""),
+            a("Another profile", r"D:\L\Launcher.exe", "--profile=one"),
+            a("Same profile", r"D:\L\Launcher.exe", " --profile=one "),
+            a("Work profile", r"D:\L\Launcher.exe", "--profile=two"),
+            a("The game again", r"D:\G\Game.exe", ""),
+            a("A link", "", ""),
         ];
-        let names: Vec<_> = new_ones(&known, found).into_iter().map(|a| a.0.name).collect();
-        assert_eq!(names, ["Play the game", "Another profile", "A link"]);
+        let names: Vec<_> = distinct(known.into_iter().chain(found)).into_iter().map(|a| a.0.name).collect();
+        assert_eq!(names, ["Launcher", "Mail Client", "Play the game", "Another profile", "Work profile", "A link"]);
+    }
+    #[test]
+    fn app_paths_does_not_duplicate_a_registered_browser_with_startup_flags() {
+        let exe = r"C:\Browser\Browser.exe";
+        let browser = App { id: "Browser".into(), name: "My Browser".into(), target: exe.into(), ..Default::default() };
+        let direct = App { id: exe.into(), name: "Browser".into(), target: exe.into(), ..Default::default() };
+        let found = own_targets(distinct([(browser.clone(), "--source-shortcut-location=start-menu".into()), (direct, String::new())]));
+        assert_eq!(found, [browser]);
+    }
+    #[test]
+    fn desktop_categories_include_programs_and_shortcuts_but_not_build_trees() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let root = std::env::temp_dir().join(format!("smooth-categories-{}", std::process::id()));
+        let dir = root.join("04_社交与语音");
+        let sub = dir.join("tools");
+        std::fs::create_dir_all(sub.join("more/deeper")).unwrap();
+        let exe = dir.join("JKLink-v3.8.exe");
+        std::fs::write(&exe, []).unwrap();
+        std::fs::write(sub.join("more/deeper/beyond.exe"), []).unwrap();
+        let link = sub.join("Editor.LNK");
+        let target = std::env::current_exe().unwrap();
+        write_link(&link, &target.to_string_lossy(), "--work", "").unwrap();
+        for folder in [".git", "Node_Modules", "target", "__pycache__", "venv", ".venv", "10_安装包与归档"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("test.exe"), []).unwrap();
+        }
+        let apps: Vec<_> = app_files(&root, Location::Desktop, &[]).into_iter().filter_map(from_file).collect();
+        assert_eq!(apps.len(), 2);
+        assert_eq!((&apps[0].0.name[..], &apps[0].1[..]), ("Editor", "--work"));
+        assert_eq!(apps[0].0.id, link.to_string_lossy());
+        assert_eq!(apps[0].0.target, target.to_string_lossy());
+        assert_eq!(apps[1].0.name, "JKLink-v3.8");
+        assert_eq!(apps[1].0.id, exe.to_string_lossy());
+        assert_eq!(apps[1].0.target, apps[1].0.id);
+        assert_eq!(app_files(&root, Location::Start, &[]), [link]);
+        assert!(app_files(&root, Location::Start, std::slice::from_ref(&sub)).is_empty());
+        assert_eq!(target_key(&exe.to_string_lossy()), target_key(&sub.join("../JKLink-v3.8.exe").to_string_lossy()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn installers_are_not_portable_apps() {
+        for name in ["unins000.EXE", "UninstallApp.exe", "Tool-Setup-2.exe", "AppInstaller.exe", "vcredist_x64.exe"] {
+            assert!(installer(Path::new(name)), "{name}");
+        }
+        for name in ["JKLink-v3.8.exe", "geek64.exe", "Setup Notes.lnk", "InstallHelper.exe"] {
+            assert!(!installer(Path::new(name)), "{name}");
+        }
     }
     #[test]
     fn only_links_of_launchers_are_games() {
@@ -1065,6 +1241,9 @@ mod tests {
         std::fs::write(dir.join("a.png"), "").unwrap();
         assert!(!s.news());
         std::fs::write(dir.join("Game.LNK"), "").unwrap();
+        assert!(s.news() && !s.news());
+        std::fs::create_dir_all(dir.join("Tools")).unwrap();
+        std::fs::write(dir.join("Tools/portable.exe"), "").unwrap();
         assert!(s.news() && !s.news());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();

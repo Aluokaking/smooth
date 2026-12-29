@@ -197,9 +197,8 @@ fn slip(q: &[char], name: &[char], spare: bool) -> bool {
     }
 }
 
-/// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`. What only starts
-/// other programs says nothing about the app.
-pub fn program_score(query: &str, target: &str) -> Option<i32> {
+/// What only starts other programs says nothing about the app.
+fn program(target: &str) -> Option<(&str, &str)> {
     const STARTERS: [&str; 11] = ["update", "launcher", "rundll32", "msiexec", "java", "javaw", "wscript", "cscript", "conhost", "chrome_proxy", "msedge_proxy"];
     let file = target.rsplit(['\\', '/']).next()?;
     let (name, end) = file.rsplit_once('.')?;
@@ -207,10 +206,54 @@ pub fn program_score(query: &str, target: &str) -> Option<i32> {
     if !one_of(&["exe", "msc", "cpl"], end) || one_of(&STARTERS, name) {
         return None;
     }
-    if one_of(&[name, file], query) {
+    Some((name, file))
+}
+
+/// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`.
+pub fn program_score(query: &str, target: &str) -> Option<i32> {
+    let (name, file) = program(target)?;
+    if name.eq_ignore_ascii_case(query) || file.eq_ignore_ascii_case(query) {
         return Some(1000);
     }
     (query.len() > 1 && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))).then_some(290)
+}
+
+/// Additional app matches only. Keep literal names and program names ahead of
+/// compact spellings, and leave commands, files and the window switcher alone.
+pub fn app_aliases(query: &str) -> impl Fn(&str, &str, &str) -> Option<i32> {
+    fn compact(s: &str) -> String {
+        let mut text = plain(s);
+        text.retain(char::is_alphanumeric);
+        text
+    }
+    let words: Vec<_> = query.split_whitespace().map(compact).filter(|w| !w.is_empty()).collect();
+    let q = words.concat();
+    let eligible = q.chars().count() >= 2 && query.chars().all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '_' | '.'));
+    move |name, target, id| {
+        if !eligible {
+            return None;
+        }
+        let name = compact(name);
+        if name == q {
+            return Some(960);
+        }
+        if name.starts_with(&q) {
+            return Some(760);
+        }
+        // A localised app can have a Latin Windows identity. Exclude paths, GUIDs
+        // and qualified shell ids so their publisher or folder cannot match.
+        if q.len() >= 3 && id.bytes().all(|b| b.is_ascii_alphanumeric()) && id.get(..q.len()).is_some_and(|s| s.eq_ignore_ascii_case(&q)) {
+            return Some(450);
+        }
+        let stem = program(target).map(|(stem, _)| compact(stem)).unwrap_or_default();
+        if stem == q {
+            return Some(930);
+        }
+        if name.contains(&q) || stem.contains(&q) || words.len() > 1 && words.iter().all(|w| name.contains(w) || stem.contains(w)) {
+            return Some(270);
+        }
+        None
+    }
 }
 
 /// `yt lofi` and friends. Returns the label and the address.
