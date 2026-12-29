@@ -1,0 +1,81 @@
+# Smooth fork notices
+
+This is an **unofficial community fork** of [fursonek/smooth](https://github.com/fursonek/smooth),
+based on [v0.6.0 (`f8599a8`)](https://github.com/fursonek/smooth/tree/f8599a83c7216d11eca02cb884f4af203839281f).
+We thank fursonek and all Smooth contributors for the original Windows shell. All original copyright
+notices and authorship are preserved. The fork is maintained independently of both upstream projects.
+
+The program as a whole is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`). Smooth's own code in `compose`, `motion` and `shapes` retains its original choice
+of [MIT](crates/compose/LICENSE-MIT) or [Apache 2.0](crates/compose/LICENSE-APACHE).
+The portions adapted from Atrium Desktop retain the MIT notice below under either choice.
+The [same notice](crates/compose/LICENSE-ATRIUM) ships with the `compose` crate.
+
+## Modifications to Smooth · 2026-12-27 – 2026-12-29
+
+The maintainers of this fork made the following changes to Smooth v0.6.0.
+This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
+
+- **Liquid Glass.** Added real-time Direct3D 11 refraction over a live desktop backdrop from DXGI
+  Desktop Duplication. Softened the rim and limited chromatic dispersion near high-contrast edges
+  to keep text legible. The renderer processes desktop frames locally and falls back to the wallpaper
+  when live capture is unavailable.
+- **Spotlight.** Pressing <kbd>Win</kbd> opens a macOS Tahoe–style search pill centred horizontally
+  at 40% of the work area height, adjusted to fit shorter screens. Circular buttons open the clipboard,
+  settings and a power menu. The power button only opens the menu, which disables sleep or hibernation
+  when Windows reports it unavailable. Typing expands the search results.
+- **Icons and search.** Removed unwanted icon borders, added fallbacks for blank icons, merged
+  duplicate app and file results, and filtered maintenance shortcuts from search.
+- **Menus and controls.** Refined native notification-area menus, keyboard navigation, panel layout
+  and animations. Added controls for paired Bluetooth devices in quick settings.
+
+## Atrium Desktop · MIT License
+
+Special thanks to **[wynter-yaxley and the Atrium Desktop contributors](https://github.com/wynter-yaxley/atrium-desktop)**.
+Atrium Desktop inspired this fork's Liquid Glass renderer. The Direct3D 11 / DXGI implementation in
+[`crates/compose/src/liquid_gpu.rs`](crates/compose/src/liquid_gpu.rs) and the Liquid mode in
+[`crates/compose/src/glass.rs`](crates/compose/src/glass.rs) adapt optical refraction and glass
+shader techniques from Atrium's [glass shader](https://github.com/wynter-yaxley/atrium-desktop/blob/660c847c834b8fb9ecd49c718d1624ae62d25055/native/core/render/shaders/glass.hlsl),
+including the corner profile, lens refraction and colour dispersion. The overlay exclusion in
+[`crates/shell/src/win.rs`](crates/shell/src/win.rs) also follows Atrium's
+[desktop capture approach](https://github.com/wynter-yaxley/atrium-desktop/blob/660c847c834b8fb9ecd49c718d1624ae62d25055/native/core/render/capture.cpp).
+
+Keep the following copyright and permission notice with copies or substantial portions of the adapted
+software. When distributing a build of this fork, include the [GPL](LICENSE) and this notice, and
+provide the corresponding source for that build as required by GPLv3 §6.
+
+```text
+MIT License
+
+Copyright (c) 2026 wynter-yaxley and Atrium Desktop contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 中文摘要
+
+本项目是 [fursonek/smooth](https://github.com/fursonek/smooth) v0.6.0（`f8599a8`）的非官方社区分支，
+保留原项目的版权声明和作者署名，完整程序遵循 [GNU GPL 第 3 版](LICENSE)（仅限该版本，`GPL-3.0-only`）。
+
+2026 年 12 月 27 日至 29 日，本分支加入了基于 Direct3D 11 和 DXGI 桌面复制的实时液态玻璃折射效果，
+减轻了文字边缘的色散。按下 <kbd>Win</kbd> 键即可在工作区高度约 40% 处打开水平居中的聚焦搜索框，
+通过圆形按钮访问剪贴板、设置和电源菜单。此次修改还改进了应用图标、搜索去重、维护类快捷方式过滤和原生菜单。
+
+感谢 Smooth 的所有贡献者。特别感谢 [wynter-yaxley 和 Atrium Desktop 的贡献者](https://github.com/wynter-yaxley/atrium-desktop)。
+本分支的液态玻璃渲染器借鉴并改编了 Atrium Desktop 的光学折射与玻璃着色器技术。相关部分保留上方的 MIT 版权声明和许可全文。

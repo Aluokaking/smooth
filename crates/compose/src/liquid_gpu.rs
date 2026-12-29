@@ -1,3 +1,12 @@
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND MIT
+// SPDX-FileCopyrightText: 2026 Smooth contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 wynter-yaxley and Atrium Desktop contributors
+//
+// Smooth's renderer code is MIT OR Apache-2.0. The adapted glass shader remains under MIT.
+// Adapted from Atrium Desktop (https://github.com/wynter-yaxley/atrium-desktop).
+// From 2026-12-27 to 2026-12-29 this fork integrated the shader with Smooth's D3D11/DXGI
+// backdrop and reduced colour fringing. See LICENSE-ATRIUM in this crate or the root NOTICE.md.
+
 //! Hardware-accelerated Direct3D 11 Atrium-style Liquid Glass renderer with
 //! live per-monitor DXGI Desktop Duplication backdrop capture and automatic
 //! wallpaper fallback.

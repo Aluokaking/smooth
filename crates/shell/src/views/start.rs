@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Modified in this fork on 2026-12-29 to replace the Start grid with centred Spotlight,
+// expandable search results and separate clipboard, settings and power buttons.
+
 //! Spotlight. The field and the results share one top-anchored lens. The three
 //! shortcuts have separate lenses so the gaps remain transparent and click-through.
 use crate::state::*;

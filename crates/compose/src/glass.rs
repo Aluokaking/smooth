@@ -1,3 +1,6 @@
+// Modified in this fork, 2026-12-27 to 2026-12-29, to integrate the Liquid Glass renderer.
+// See liquid_gpu.rs and the root NOTICE.md for the Atrium Desktop (MIT) attribution.
+
 //! A piece of glass: backdrop, tint, rim, shadow and content that all follow one shape.
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the

@@ -1,3 +1,24 @@
+> **Unofficial community fork of [fursonek/smooth](https://github.com/fursonek/smooth) v0.6.0** · [GPL-3.0-only](LICENSE) · [Notices and credits](NOTICE.md)
+>
+> Special thanks to **fursonek and the Smooth contributors** for the Windows shell, and to
+> **[Atrium Desktop](https://github.com/wynter-yaxley/atrium-desktop)** (wynter-yaxley and contributors, MIT)
+> for the glass shader and refraction techniques adapted here.
+
+Press <kbd>Win</kbd> to open a centred, macOS-style **Spotlight**. Type to see results with cleaner icons,
+fewer duplicates and maintenance shortcuts filtered out. Three buttons open the clipboard, settings and
+a [power menu](docs/images/spotlight-power.png). Power actions require a separate selection.
+
+**Liquid Glass** uses Direct3D 11 (D3D11) and DXGI Desktop Duplication to refract the desktop in real time.
+The renderer processes frames locally and limits colour fringing around text.
+
+<p align="center"><img src="docs/images/spotlight.png" width="640" alt="Spotlight search field with circular clipboard, settings and power buttons"></p>
+
+**To use this fork**, build it with `cargo build --release`. The downloads in the original Smooth README below
+and the built-in updater point to **upstream Smooth**. Checks are on by default. Choosing *Update now* can
+replace this fork with an upstream build. To stop automatic checks, turn off *Settings → About → Look for new versions*.
+
+---
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
