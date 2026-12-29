@@ -1825,6 +1825,7 @@ impl App {
             }
             Msg::Recent(v) => {
                 st.recent = v;
+                self.refresh_search();
                 self.dirty |= topic::SEARCH;
             }
             Msg::Documents(turn, files) => {
@@ -1835,9 +1836,7 @@ impl App {
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+                    crate::search::files(st, &q, &v);
                     self.dirty |= topic::SEARCH;
                 }
             }

@@ -197,6 +197,10 @@ fn premultiply(p: &mut Pixels) {
         }
     }
 }
+/// Some shell providers report success for an entirely transparent icon.
+pub(crate) fn visible(p: &Pixels) -> bool {
+    p.bgra.as_chunks::<4>().0.iter().any(|q| q[3] != 0)
+}
 pub fn from_hicon(icon: HICON) -> Option<Pixels> {
     unsafe {
         let mut i = ICONINFO::default();
@@ -214,7 +218,7 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
             }
         }
         premultiply(&mut p);
-        Some(p)
+        visible(&p).then_some(p)
     }
 }
 fn exchange(p: &Pixels) -> Pixels {
