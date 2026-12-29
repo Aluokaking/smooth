@@ -954,6 +954,7 @@ impl App {
                 self.st.size = Some(General::size_at(v));
                 self.dirty |= topic::VIEW;
             }
+            Slide::Refraction => self.set(|c| c.look.refraction = 60.0 * v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),

@@ -194,6 +194,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Refraction,
     Shadows,
     Corners,
     IconSize,

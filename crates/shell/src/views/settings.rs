@@ -351,6 +351,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.theme",
             "look.glass",
             "look.tint",
+            "look.refraction",
             "look.shadows",
             "look.corners",
             "look.border",
@@ -577,9 +578,9 @@ fn look(l: &mut List) {
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                picks!(cfg.look.glass, look.glass; tr("Liquid") => Glass::Liquid, tr("Frosted") => Glass::Frosted, tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if cfg.look.glass == Glass::Live && st.saving() {
+            if (cfg.look.glass == Glass::Live || cfg.look.glass.liquid()) && st.saving() {
                 l.note(tr("Power is being saved, so the glass is made from the wallpaper for now."));
             }
         } else {
@@ -588,6 +589,9 @@ fn look(l: &mut List) {
         if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
             let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
             l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+        }
+        if st.look.transparency && cfg.look.glass.liquid() {
+            l.amount(tr("Refraction"), &format!("{:.0}", cfg.look.refraction), cfg.look.refraction / 60.0, Slide::Refraction);
         }
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }

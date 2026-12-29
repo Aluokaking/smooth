@@ -594,6 +594,36 @@ pub fn destroy(h: isize) {
         let _ = DestroyWindow(hwnd(h));
     }
 }
+
+/// Exclude the overlay window from DXGI Desktop Duplication so live Liquid Glass capture
+/// never echoes itself, while keeping the window visible in screenshots and remote desktop
+/// (matching Atrium's `WCA_EXCLUDED_FROM_DDA` strategy with `WDA_EXCLUDEFROMCAPTURE` fallback).
+pub fn exclude_from_capture(h: isize, exclude: bool) {
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+    type SetWcaFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> BOOL;
+    const WCA_EXCLUDED_FROM_DDA: u32 = 24;
+
+    let hwnd = hwnd(h);
+    unsafe {
+        let mut on: BOOL = BOOL(if exclude { 1 } else { 0 });
+        let mut dda_ok = false;
+        if let Ok(u32_mod) = GetModuleHandleW(w!("user32.dll")) {
+            if let Some(proc) = windows::Win32::System::LibraryLoader::GetProcAddress(u32_mod, s!("SetWindowCompositionAttribute")) {
+                let func: SetWcaFn = std::mem::transmute(proc);
+                let mut data = WindowCompositionAttribData { attrib: WCA_EXCLUDED_FROM_DDA, data: &mut on as *mut BOOL as *mut std::ffi::c_void, size: std::mem::size_of::<BOOL>() };
+                dda_ok = func(hwnd, &mut data).as_bool();
+            }
+        }
+        let affinity = if exclude && !dda_ok { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let _ = SetWindowDisplayAffinity(hwnd, affinity);
+    }
+}
+
 /// Make the thread that owns a window look at the list of events.
 pub fn nudge(h: isize) {
     unsafe {

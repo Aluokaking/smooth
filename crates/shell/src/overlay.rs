@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, LiquidGpu, LiquidParams, LiquidStyle, MonitorRect, Shape, Thumbs};
 use smooth_core::color::Color;
 use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
@@ -237,6 +237,9 @@ pub struct Overlay {
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
+    wall_fallback: Option<Rc<Bitmap>>,
+    last_capture: Option<Instant>,
+    liquid_generation: u64,
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
@@ -330,6 +333,9 @@ impl Overlay {
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
             wall: None,
+            wall_fallback: None,
+            last_capture: None,
+            liquid_generation: 0,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
@@ -376,7 +382,16 @@ impl Overlay {
     }
     /// How strong the shadows are, and how round.
     fn shadow(st: &State) -> (f32, f32) {
-        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
+        use smooth_core::config::Glass as Mode;
+        let factor = match (st.cfg.look.glass, st.pal.dark) {
+            (Mode::Liquid, true) => 0.22,
+            (Mode::Liquid, false) => 0.16,
+            (Mode::Frosted, true) => 0.36,
+            (Mode::Frosted, false) => 0.24,
+            (_, true) => 1.0,
+            (_, false) => 0.55,
+        };
+        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 * factor }, st.cfg.look.corners / 100.0)
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)
@@ -417,11 +432,22 @@ impl Overlay {
         (x, y, RECT { left, top, right, bottom })
     }
 
-    /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
+    /// Use the compositor's static wallpaper path when power saving, including on a live change of mode.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
-        let backdrop = match wall {
+        let look = &st.cfg.look;
+        let gpu = (!solid && !st.saving() && look.glass.liquid()).then(LiquidGpu::shared).and_then(Result::ok);
+        win::exclude_from_capture(self.show, gpu.is_some());
+        self.last_capture = None;
+        self.wall_fallback = wall.filter(|_| gpu.is_some()).cloned();
+        let backdrop = match (gpu, wall) {
             _ if solid => Backdrop::Solid,
-            Some(b) => {
+            (Some(gpu), _) => {
+                let monitor = MonitorRect { id: self.m.id, x: self.m.x, y: self.m.y, w: self.m.w, h: self.m.h };
+                self.liquid_generation = self.liquid_generation.wrapping_add(1);
+                let params = LiquidParams::from_look(st.pal.dark, look.glass == smooth_core::config::Glass::Frosted, look.tint, look.refraction, st.pal.accent);
+                Backdrop::Liquid(LiquidStyle { gpu, monitor, params, scale: self.scale, style_gen: self.liquid_generation })
+            }
+            (_, Some(b)) => {
                 let l = self.gfx.layer()?;
                 l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
                 l.stretch()?;
@@ -429,7 +455,8 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
-            None => Backdrop::Live,
+            _ if st.saving() => Backdrop::Solid,
+            _ => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
         self.feel(st)?;
@@ -1436,8 +1463,45 @@ impl Overlay {
             }
         }
     }
+    fn lenses(&self) -> impl Iterator<Item = &Glass> {
+        self.bar
+            .iter()
+            .filter(|(i, _)| self.side.shows(*i))
+            .map(|b| &b.1)
+            .chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten())
+            .chain(self.leaving.iter().map(|l| &l.0))
+            .map(|s| &s.glass)
+            .chain(self.band.iter().filter(|_| self.side == Side::Here))
+            .filter(|g| g.needs_liquid())
+    }
+
+    /// The overlay owns the single capture deadline for all pieces on this monitor.
+    fn liquid_tick(&mut self, now: Instant, awake: bool) -> Option<Instant> {
+        let Backdrop::Liquid(ls) = &self.style.backdrop else { return None };
+        let watch =
+            if awake && self.side != Side::Gone { self.lenses().map(|g| g.shape(now).liquid_bounds()).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) } else { None };
+        let Some(watch) = watch else {
+            if self.last_capture.take().is_some() {
+                ls.gpu.borrow_mut().pause_monitor(self.m.id);
+            }
+            return None;
+        };
+        let moving = self.lenses().any(|g| !g.settled(now));
+        let step = Duration::from_millis(if moving { 16 } else { 40 });
+        if self.last_capture.is_none_or(|t| now.duration_since(t) >= step) {
+            if let Ok(gpu) = LiquidGpu::shared() {
+                let _ = gpu.borrow_mut().poll_monitor(ls.monitor, self.wall_fallback.as_ref(), now, Some(watch));
+            }
+            self.last_capture = Some(now);
+        }
+        for glass in self.lenses() {
+            glass.render_liquid(now);
+        }
+        self.last_capture.map(|t| t + step)
+    }
+
     /// Finish what was scheduled. Returns when to look again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, now: Instant, awake: bool) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
             if let Some(t) = t {
@@ -1489,6 +1553,7 @@ impl Overlay {
         }
         soon(self.hide_at);
         soon(self.fit(now));
+        soon(self.liquid_tick(now, awake));
         next
     }
     pub fn raise(&self) {

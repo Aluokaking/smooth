@@ -132,7 +132,12 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Liquid, Frosted, Live, Wallpaper, Solid });
+impl Glass {
+    pub fn liquid(self) -> bool {
+        matches!(self, Self::Liquid | Self::Frosted)
+    }
+}
 choice!(
     /// The thin line around the glass.
     Border { Normal, Clear, Off }
@@ -451,6 +456,8 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// Refraction strength in device-independent pixels.
+    pub refraction: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
     pub shadows: f32,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
@@ -1110,8 +1117,9 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
-            glass: Glass::Live,
+            glass: Glass::Liquid,
             tint: 0.62,
+            refraction: 30.0,
             shadows: 100.0,
             corners: 100.0,
             border: Border::Normal,
@@ -1419,6 +1427,7 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
+        self.look.refraction = if self.look.refraction.is_finite() { self.look.refraction.clamp(0.0, 60.0) } else { 30.0 };
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
@@ -1841,6 +1850,14 @@ mod tests {
             assert_eq!(c.general.language, lang);
         }
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
+    }
+    #[test]
+    fn liquid_look_survives_migration_and_bounds_bad_slider_values() {
+        let c = Config::parse("[general]\nsize = 'large'\n[look]\nglass = 'liquid'\ntint = 0.6478069\nrefraction = 30.0");
+        assert_eq!((c.general.size, c.look.glass, c.look.tint, c.look.refraction), (114.0, Glass::Liquid, 0.6478069, 30.0));
+        for (number, expected) in [("nan", 30.0), ("-1.0", 0.0), ("61.0", 60.0)] {
+            assert_eq!(Config::parse(&format!("[look]\nrefraction = {number}")).look.refraction, expected);
+        }
     }
     #[test]
     fn one_bad_value_costs_one_value() {
