@@ -472,39 +472,35 @@ impl Overlay {
 
         // Work area is in desktop pixels. Keep coordinates local to this overlay,
         // including when the monitor sits to the left or above the primary screen.
-        let spotlight = panel.as_ref().filter(|p| p.what == What::Start).map(|_| {
+        let (spotlight, power) = if matches!(&panel, Some(p) if p.what == What::Start) {
             let work = smooth_platform::taskbar::work_area(self.m.id).map(|(x, y, right, bottom)| {
                 let (x, y) = self.desktop_point(x, y);
                 let (r, b) = self.desktop_point(right, bottom);
                 rect(x, y, r - x, b - y)
             }).unwrap_or(rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
-            layout::spotlight(st, cx.ctx, work)
-        });
+            let mut field = layout::spotlight(st, cx.ctx, work, cx.scale);
+            let power = menu.as_ref().filter(|p| p.what == What::Menu(Menu::Power)).map(|p| layout::spotlight_power(work, &mut field, views::size(st, &sh, cx.ctx, &p.what)));
+            (Some(field), power)
+        } else {
+            (None, None)
+        };
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let rect_of = |p: &Panel| {
-            let s = views::size(st, &sh, cx.ctx, &p.what);
+            let size = || views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Start => spotlight.expect("Start has a work area"),
                 What::StartButton(_) => p.from,
-                What::Menu(Menu::Power) => match spotlight {
-                    Some(field) => {
-                        let button = views::start::button_rect(field, StartButton::Power);
-                        let y = (button.bottom() + 10.0).min(cx.ctx.h - s.1 - layout::MARGIN);
-                        rect(button.right() - s.0, y, s.0, s.1)
-                    }
-                    None => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
-                },
-                w if in_the_middle(w) => layout::middle(cx.ctx, s),
-                What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
+                w if in_the_middle(w) => layout::middle(cx.ctx, size()),
+                What::Menu(_) => power.unwrap_or_else(|| layout::at(st, cx.ctx, p.from.x, p.from.y, size())),
                 // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if (st.cfg.bar.floating_panels || grows_from(st, w).is_none()) && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
-                _ => layout::above(st, cx.ctx, p.from, s, 10.0),
+                What::Tip(_) => layout::above(st, cx.ctx, p.from, size(), if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                w if (st.cfg.bar.floating_panels || grows_from(st, w).is_none()) && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, size()),
+                _ => layout::above(st, cx.ctx, p.from, size(), 10.0),
             }
         };
         let sheet_anchor = if spotlight.is_some() { (0.0, 0.0) } else { (0.5, 0.5) };
-        let menu_anchor = if spotlight.is_some() && matches!(&menu, Some(p) if p.what == What::Menu(Menu::Power)) { (1.0, 0.0) } else { (0.0, 0.0) };
+        let menu_anchor = if power.is_some() { (1.0, 0.0) } else { (0.0, 0.0) };
         let buttons = self.buttons.iter_mut().zip(StartButton::ALL).map(|(slot, b)| {
             let want = spotlight.filter(|_| !views::start::searching(st)).map(|r| Panel {
                 what: What::StartButton(b), monitor: cx.ctx.monitor, from: views::start::button_rect(r, b),

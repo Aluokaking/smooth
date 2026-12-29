@@ -210,13 +210,21 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    let items = items(ui.st, ui.ctx.monitor, m);
+    let mut row = row_height(m);
+    if *m == Menu::Power {
+        // A short work area can leave less than the usual height below Spotlight.
+        let actions = items.iter().flatten().count();
+        let separators = (items.len() - actions) as f32 * GAP;
+        row = row.min((a.h - separators).max(0.0) / actions.max(1) as f32);
+    }
+    for i in items {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(row_height(m));
+        let r = a.cut_top(row);
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;

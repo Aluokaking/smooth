@@ -10,6 +10,8 @@ const GAP: f32 = 11.0;
 pub const BUTTONS_WIDTH: f32 = (HEIGHT + GAP) * StartButton::ALL.len() as f32;
 const ROW: f32 = 50.0;
 const PAD: f32 = 9.0;
+const CHROME: f32 = HEIGHT + 2.0 * PAD;
+const MARGIN: f32 = 12.0;
 const FONT: f32 = 20.0;
 
 pub fn pinned(st: &State) -> Vec<String> {
@@ -23,14 +25,20 @@ pub fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
+/// Keep the field still as results arrive, leaving room for at least one row.
+pub fn top(height: f32) -> f32 {
+    (height * 0.40).min((height - MARGIN - CHROME - ROW).max(0.0))
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let width = ctx.w - 24.0;
+    let width = ctx.w - 2.0 * MARGIN;
     if !searching(st) {
         return (460.0_f32.min(width - BUTTONS_WIDTH).max(HEIGHT), HEIGHT);
     }
-    let chrome = HEIGHT + 2.0 * PAD;
-    let rows = ((ctx.h * 0.76 - chrome - 12.0) / ROW).floor().clamp(1.0, 7.0);
-    (610.0_f32.min(width), chrome + ROW * (st.results.len() as f32).clamp(1.0, rows))
+    let room = ctx.h - top(ctx.h) - MARGIN;
+    let rows = ((room - CHROME) / ROW).floor().clamp(1.0, 7.0);
+    let height = CHROME + ROW * (st.results.len() as f32).clamp(1.0, rows);
+    (610.0_f32.min(width), height.min(room.max(HEIGHT)))
 }
 
 pub fn button_rect(field: Rect, b: StartButton) -> Rect {

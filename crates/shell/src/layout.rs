@@ -76,12 +76,27 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
-/// Centre the entire group, using the same top edge as results arrive.
-pub fn spotlight(st: &State, ctx: Ctx, work: Rect) -> Rect {
+/// Centre the idle row or the expanded card in this monitor's work area.
+pub fn spotlight(st: &State, ctx: Ctx, work: Rect, scale: f32) -> Rect {
     use crate::views::start;
     let (w, h) = start::size(st, Ctx { w: work.w, h: work.h, ..ctx });
     let buttons = if start::searching(st) { 0.0 } else { start::BUTTONS_WIDTH };
-    rect((work.cx() - (w + buttons) / 2.0).round(), (work.y + work.h * 0.24).round(), w, h)
+    // Snap one margin in physical pixels and mirror it. Rounding the two edges
+    // independently can put the extra pixel on opposite sides as the row opens.
+    let margin = ((work.w - w - buttons) * 0.5 * scale).round() / scale;
+    rect(work.x + margin, work.y + start::top(work.h), work.w - 2.0 * margin - buttons, h)
+}
+
+/// On short screens lift the row just enough to keep the menu below its button.
+pub fn spotlight_power(work: Rect, field: &mut Rect, size: (f32, f32)) -> Rect {
+    use crate::state::StartButton;
+    use crate::views::start;
+    let below = field.h + 10.0;
+    let h = size.1.min((work.h - below - MARGIN).max(1.0));
+    field.y = field.y.min(work.bottom() - MARGIN - h - below).max(work.y);
+    let right = start::button_rect(*field, StartButton::Power).right().min(work.right() - MARGIN);
+    let w = size.0.min((work.w - 2.0 * MARGIN).max(1.0));
+    rect((right - w).max(work.x + MARGIN), field.y + below, w, h)
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -129,22 +144,63 @@ mod tests {
     #[test]
     fn spotlight_stays_centred_on_the_work_area_at_one_height() {
         use crate::state::{Field, StartButton};
+        use crate::surface::px;
         use crate::views::start;
-        let (ctx, mut st) = screen(1440.0, 900.0);
-        st.cfg.search.all_apps = true;
-        for work in [rect(86.0, 30.0, 1354.0, 850.0), rect(0.0, 0.0, 570.0, 410.0)] {
-            st.drafts.clear();
-            let idle = spotlight(&st, ctx, work);
-            assert_eq!(idle.h, 56.0);
-            let last = start::button_rect(idle, StartButton::Power);
-            assert!(((idle.x + last.right()) * 0.5 - work.cx()).abs() <= 0.5);
-            assert!((idle.y - work.y - work.h * 0.24).abs() <= 0.5);
+        for (area, scale) in [
+            (rect(86.0, 30.0, 1354.0, 850.0), 1.0),
+            (rect(0.0, 0.0, 570.0, 410.0), 1.0),
+            (rect(0.0, 0.0, 1366.0, 720.0), 1.5),
+            (rect(55.0, 19.0, 1851.0, 989.0), 1.25),
+            (rect(0.0, 0.0, 3840.0, 2160.0), 1.5 * 1.14),
+        ] {
+            let work = area.scale(1.0 / scale);
+            let (ctx, mut st) = screen(work.right(), work.bottom() + 48.0);
+            let idle = spotlight(&st, ctx, work, scale);
+            assert_eq!(idle.h, start::HEIGHT);
+            let last = px(start::button_rect(idle, StartButton::Power), scale);
+            let row = px(idle, scale);
+            assert_eq!(row.x - area.x, area.right() - last.right());
+            assert_eq!(row.y, (area.y + area.h * 0.40).round());
             st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
-            st.results = crate::search::results(&st, "a");
-            let panel = spotlight(&st, ctx, work);
-            assert_eq!(panel.y, idle.y);
-            assert!((panel.cx() - work.cx()).abs() <= 0.5);
-            assert!(panel.h > idle.h && panel.bottom() < work.bottom());
+            st.results = vec![crate::search::app_hit(&st, "app", 0); 10];
+            let panel = px(spotlight(&st, ctx, work, scale), scale);
+            assert_eq!(panel.y, row.y);
+            assert_eq!(panel.x - area.x, area.right() - panel.right());
+            assert!(panel.h > row.h && panel.bottom() <= area.bottom() - MARGIN * scale);
+        }
+    }
+
+    #[test]
+    fn spotlight_fits_one_result_on_a_short_work_area() {
+        use crate::state::Field;
+        let (ctx, mut st) = screen(640.0, 260.0);
+        let work = rect(0.0, 24.0, 640.0, 200.0);
+        let idle = spotlight(&st, ctx, work, 1.0);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+        let card = spotlight(&st, ctx, work, 1.0);
+        assert_eq!(card.y, idle.y);
+        assert!(card.y >= work.y && card.y < work.y + work.h * 0.40);
+        assert!(card.h >= idle.h + 50.0 && card.bottom() <= work.bottom() - MARGIN);
+    }
+
+    #[test]
+    fn spotlight_power_stays_below_the_button_and_above_the_taskbar() {
+        use crate::state::{Menu, StartButton};
+        use crate::views::{menu, start};
+        let (ctx, st) = screen(1440.0, 900.0);
+        let size = menu::size(&st, &shared(), ctx, &Menu::Power);
+        for height in [810.0, 410.0, 260.0] {
+            let work = rect(64.0, 30.0, 1300.0, height);
+            let mut field = spotlight(&st, ctx, work, 1.0);
+            let menu = spotlight_power(work, &mut field, size);
+            let button = start::button_rect(field, StartButton::Power);
+            assert_eq!(menu.right(), button.right());
+            assert_eq!(menu.y, button.bottom() + 10.0);
+            assert!(field.y >= work.y && menu.bottom() <= work.bottom() - MARGIN);
+            if height == 810.0 {
+                assert_eq!(field.y, work.y + height * 0.40);
+                assert_eq!(menu.h, size.1);
+            }
         }
     }
 
