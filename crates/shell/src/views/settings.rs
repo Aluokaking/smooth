@@ -748,7 +748,7 @@ fn islands(l: &mut List) {
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
+        let places = places.iter().filter(|p| p.1.is_some() || i == Island::Pill || !i.fixed() && i != Island::Tray);
         let places: Vec<_> = places
             .map(|(name, z)| {
                 (*name, now == *z, {
@@ -1069,27 +1069,31 @@ fn search(l: &mut List) {
     l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
     // Floating panels are at their buttons, and so is Start then.
-    let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
+    let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button), (tr("Spotlight Search"), StartAt::Spotlight)];
     let places = &places[cfg.bar.floats() as usize..];
     let now = places.iter().map(|p| p.1).find(|p| *p == cfg.search.start_at).unwrap_or(StartAt::Button);
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
     l.pick(tr("Where Start opens"), "", &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
-    l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
-    l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
-    if cfg.search.pinned {
-        l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
-    }
-    l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-    l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
-    l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
-    if cfg.search.all_apps {
-        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
-        if cfg.search.apps_as == AppsAs::List {
-            l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
+    if now == StartAt::Spotlight {
+        l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+    } else {
+        l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
+        l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
+        if cfg.search.pinned {
+            l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
         }
-        for id in &cfg.search.hidden {
-            let k = id.clone();
-            l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
+        l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+        l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
+        l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+        if cfg.search.all_apps {
+            l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+            if cfg.search.apps_as == AppsAs::List {
+                l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
+            }
+            for id in &cfg.search.hidden {
+                let k = id.clone();
+                l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
+            }
         }
     }
     l.section(tr("Good to know"));

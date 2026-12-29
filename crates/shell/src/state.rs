@@ -27,6 +27,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpotButton {
+    Clipboard,
+    Settings,
+    Power,
+}
+impl SpotButton {
+    pub const ALL: [Self; 3] = [Self::Clipboard, Self::Settings, Self::Power];
+}
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -37,6 +47,7 @@ pub enum What {
     /// The whole month, which the clock can open.
     Calendar,
     Start,
+    SpotButton(SpotButton),
     StartFolder(u32),
     Code,
     /// What was copied, to choose from.
@@ -78,6 +89,8 @@ pub enum Menu {
     /// An app with an icon for each window, and this one.
     One(String, isize),
     StartApp(String),
+    SpotPower,
+    ResultActions(usize),
     StartFolder(u32),
     /// The letters all apps begin with.
     Letters,
@@ -667,6 +680,7 @@ pub struct State {
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
+    pub can_sleep: bool,
     pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -839,6 +853,13 @@ pub struct NoteRow {
     pub open: bool,
 }
 impl State {
+    pub fn spotlight(&self) -> bool {
+        self.cfg.search.start_at == smooth_core::config::StartAt::Spotlight
+    }
+    pub fn spot_lens(&self, w: &What) -> bool {
+        self.spotlight() && matches!(w, What::Start | What::SpotButton(_) | What::Menu(Menu::SpotPower))
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -888,6 +909,7 @@ impl State {
             net: Default::default(),
             battery: None,
             saver: 0,
+            can_sleep: false,
             can_hibernate: false,
             screens: vec![],
             mode: None,

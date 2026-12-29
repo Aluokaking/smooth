@@ -102,6 +102,8 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
             layout::above(st, ctx, edge.place(screen, middle), s, 10.0)
         }
+        What::Start if st.spotlight() => layout::spotlight(st, ctx, rect(0.0, 0.0, ctx.w, ctx.h), 1.0),
+        What::SpotButton(_) => p.from,
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
         What::StartFolder(_) => p.from.center(s.0, s.1),
@@ -196,6 +198,7 @@ pub enum Slot {
     Menu,
     Note,
     Sheet,
+    SpotButton(SpotButton),
     Pop,
     Bar(Island),
 }
@@ -251,6 +254,7 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
+    buttons: [Option<Surface>; SpotButton::ALL.len()],
     menu: Option<Surface>,
     note: Option<Surface>,
     tip: Option<Surface>,
@@ -346,6 +350,7 @@ impl Overlay {
             carriers: vec![],
             pop: None,
             sheet: None,
+            buttons: Default::default(),
             menu: None,
             note: None,
             tip: None,
@@ -462,7 +467,13 @@ impl Overlay {
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain(self.buttons.iter_mut().flatten())
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -756,7 +767,29 @@ impl Overlay {
             |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
-        let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p, apps);
+        // Work areas are in physical desktop pixels, including negative monitor origins.
+        let (spotlight, power) = if st.spotlight() && panel.as_ref().is_some_and(|p| p.what == What::Start) {
+            let work = smooth_platform::taskbar::work_area(self.m.id)
+                .map(|(x, y, r, b)| {
+                    let (x, y) = self.desktop_point(x, y);
+                    let (r, b) = self.desktop_point(r, b);
+                    rect(x, y, r - x, (b.min(cx.ctx.h) - y).max(1.0))
+                })
+                .unwrap_or(rect(0.0, 0.0, cx.ctx.w, cx.ctx.h));
+            let mut field = layout::spotlight(st, cx.ctx, work, cx.scale);
+            let power = menu.as_ref().filter(|p| p.what == What::Menu(Menu::SpotPower)).map(|p| layout::spotlight_power(work, &mut field, views::size(st, &sh, cx.ctx, &p.what)));
+            (Some(field), power)
+        } else {
+            (None, None)
+        };
+        let rect_of = |p: &Panel| {
+            match p.what {
+                What::Start => spotlight,
+                What::Menu(Menu::SpotPower) => power,
+                _ => None,
+            }
+            .unwrap_or_else(|| place_of(st, &sh, cx.ctx, p, apps))
+        };
         // Start itself stays in the bar or the popover. Its folder gets the sheet above it.
         let mut sheet = floating(&panel, true);
         let mut folder_icon = None;
@@ -773,23 +806,43 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
-        let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
-        let slots = [
-            (&mut self.pop, popover, grows),
-            (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) }),
+        let grows = if spotlight.is_some() {
+            (0.0, 0.0)
+        } else if popover.as_ref().is_some_and(|p| centred(st, &p.what)) {
+            (0.5, 0.5)
+        } else {
+            grow
+        };
+        let slots = [(&mut self.pop, popover, grows), (&mut self.sheet, sheet, if at_bar { grow } else { (0.5, 0.5) })];
+        let buttons = self.buttons.iter_mut().zip(SpotButton::ALL).map(|(slot, b)| {
+            let want = spotlight.filter(|_| !views::spotlight::searching(st)).map(|r| Panel { what: What::SpotButton(b), monitor: cx.ctx.monitor, from: views::spotlight::button_rect(r, b) });
+            (slot, want, (0.5, 0.5))
+        });
+        let top = [
             // It opens to where one reads on.
-            (&mut self.menu, menu, (st.rtl as u8 as f32, 0.0)),
+            (&mut self.menu, menu, if power.is_some() { (1.0, 0.0) } else { (st.rtl as u8 as f32, 0.0) }),
             (&mut self.note, card, (0.5, 0.5)),
             (&mut self.tip, tip, grow),
         ];
-        for (slot, want, anchor) in slots {
+        for (slot, want, anchor) in slots.into_iter().chain(buttons).chain(top) {
+            // A switch between Spotlight and another surface changes its anchor and optics.
+            if let Some(s) = slot.take_if(|s| want.as_ref().is_some_and(|p| st.spot_lens(&p.what) != st.spot_lens(&s.what))) {
+                note(s.glass.pop_out(motion.popover().mul_f32(0.8)));
+                self.leaving.push((s, None));
+            }
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    note(s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) }));
+                    let spring = match p.what {
+                        What::Start if spotlight.is_some() && r.h < s.rect.h => motion.retreat(),
+                        What::Start if spotlight.is_some() => motion.panel(),
+                        _ if jump => None,
+                        _ => motion.follow().filter(|_| quick).or(motion.panel()),
+                    };
+                    note(s.update(&cx, &p.what, r, dirty, spring));
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -838,6 +891,8 @@ impl Overlay {
                         continue;
                     }
                     let at = match &p.what {
+                        What::Start if spotlight.is_some() => (r.cx(), r.y),
+                        What::Menu(Menu::SpotPower) => (r.right() - views::spotlight::HEIGHT * 0.5, r.y),
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => foot(r),
@@ -983,7 +1038,7 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter().map(|b| &b.1).chain(self.buttons.iter().flatten()).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
             let _ = s.glass.settle();
         }
     }
@@ -1055,7 +1110,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.buttons.iter().flatten()).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1116,6 +1171,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Note => self.note.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
+            Slot::SpotButton(b) => self.buttons[b as usize].as_ref(),
             Slot::Pop => self.pop.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
@@ -1127,6 +1183,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Note => self.note.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
+            Slot::SpotButton(b) => self.buttons[b as usize].as_mut(),
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
@@ -1159,6 +1216,7 @@ impl Overlay {
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
+        slots.extend(SpotButton::ALL.map(Slot::SpotButton));
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -1468,6 +1526,7 @@ impl Overlay {
             .iter()
             .filter(|(i, _)| self.side.shows(*i))
             .map(|b| &b.1)
+            .chain(self.buttons.iter().flatten())
             .chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten())
             .chain(self.leaving.iter().map(|l| &l.0))
             .map(|s| &s.glass)
@@ -1508,7 +1567,13 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain(self.buttons.iter_mut().flatten())
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
@@ -1667,6 +1732,8 @@ mod tests {
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        assert_eq!(grows_from(&st, &What::Start), None);
+        st.cfg.search.start_at = StartAt::Pill;
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
@@ -1717,7 +1784,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for (floating, edge) in [(false, Edge::Bottom), (true, Edge::Bottom), (true, Edge::Left)] {
             (st.cfg.bar.floating_panels, st.cfg.bar.edge) = (floating && !edge.upright(), edge);
-            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button] {
+            for at in [StartAt::Spotlight, StartAt::Pill, StartAt::Middle, StartAt::Button] {
                 st.cfg.search.start_at = at;
                 assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");

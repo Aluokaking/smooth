@@ -7,6 +7,7 @@ pub mod menu;
 pub mod note;
 pub mod quick;
 pub mod settings;
+pub mod spotlight;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -63,6 +64,8 @@ pub fn title(st: &State, w: &What) -> String {
         What::Player => tr("Music").into(),
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
+        What::Start if st.spotlight() => tr("Spotlight Search").into(),
+        What::SpotButton(b) => spotlight::button(*b).1.into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -110,7 +113,7 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
-        What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::SpotButton(_) | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -206,6 +209,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Home => home::size(st, ctx),
         What::Player => home::player_size(st),
         What::Calendar => home::month_size(st, ctx),
+        What::SpotButton(_) => (spotlight::HEIGHT, spotlight::HEIGHT),
         What::Start => start::size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -235,6 +239,12 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
+    if st.spot_lens(what) {
+        return match what {
+            What::Menu(_) => 22.0,
+            _ => (w.min(h) / 2.0).min(28.0),
+        };
+    }
     let round = match what {
         What::Island(_) => (w.min(h) / 2.0).min(24.0),
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
@@ -252,6 +262,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Home => home::draw(ui),
         What::Player => home::draw_player(ui),
         What::Calendar => home::month(ui),
+        What::SpotButton(b) => spotlight::draw_button(ui, *b),
         What::Start => start::draw(ui),
         What::StartFolder(_) => start::folder(ui),
         What::Code => bar::code(ui),

@@ -2561,7 +2561,7 @@ impl App {
             // As the taskbar of Windows does, until somebody has looked.
             let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
             let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
+            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what) || self.st.spot_lens(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
@@ -2786,9 +2786,12 @@ impl App {
                 self.st.start_folder = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
+                self.st.can_sleep = util::session::can_sleep();
                 self.st.can_hibernate = util::session::can_hibernate();
                 self.st.open_folders.clear();
-                self.st.user_picture = util::account_picture();
+                if !self.st.spotlight() {
+                    self.st.user_picture = util::account_picture();
+                }
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
@@ -2953,9 +2956,15 @@ impl App {
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
+        if self.panel() == Some(&What::Start) {
+            self.cancel_ime();
+        }
         self.show_focus(None);
         match what {
-            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
+            What::Menu(Menu::Power | Menu::SpotPower) => {
+                self.st.can_sleep = util::session::can_sleep();
+                self.st.can_hibernate = util::session::can_hibernate();
+            }
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }

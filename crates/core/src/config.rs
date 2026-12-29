@@ -172,8 +172,8 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
-    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
-    StartAt { Pill, Middle, Button }
+    /// Spotlight search or the full Start panel at one of its three positions.
+    StartAt { Spotlight, Pill, Middle, Button }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
@@ -754,7 +754,7 @@ impl Bar {
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
         }
-        for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+        for (must, at) in [(Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
             }
@@ -1258,7 +1258,7 @@ impl Default for SearchCfg {
             files: true,
             everything: false,
             windows_start: false,
-            start_at: StartAt::Pill,
+            start_at: StartAt::Spotlight,
             start_size: StartSize::Normal,
             pinned: true,
             recent: true,
@@ -1737,7 +1737,7 @@ mod tests {
         // What the bar cannot do without comes back into the middle.
         c.left.clear();
         c.repair();
-        assert_eq!(c.order, [Pill, Disk, Apps]);
+        assert_eq!(c.order, [Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
     }
@@ -1863,9 +1863,10 @@ mod tests {
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
-        for must in [Island::Pill, Island::Apps, Island::Status] {
+        for must in [Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
+        assert_eq!(c.bar.zone(Island::Pill), None, "a custom layout can leave the pill off");
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]

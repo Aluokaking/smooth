@@ -497,6 +497,10 @@ impl App {
             }
 
             Act::Session(s) => {
+                // Windows may have changed power policy while the menu was open.
+                if matches!(s, Session::Sleep) && !util::session::can_sleep() || matches!(s, Session::Hibernate) && !util::session::can_hibernate() {
+                    return self.say(tr("Power"), tr("Not available"));
+                }
                 // As in Windows, Shift with Restart leads to the recovery options.
                 let shift = win::held(VK_SHIFT);
                 self.close(false);

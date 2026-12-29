@@ -703,6 +703,9 @@ pub mod session {
         let mut can = SYSTEM_POWER_CAPABILITIES::default();
         unsafe { GetPwrCapabilities(&mut can) && can.AoAc && !can.SystemS3 }
     }
+    pub fn can_sleep() -> bool {
+        modern_standby() || unsafe { IsPwrSuspendAllowed() }
+    }
     pub fn sleep() {
         let _ = allow();
         std::thread::spawn(|| unsafe {
@@ -728,7 +731,7 @@ pub mod session {
         const MENU: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
         let mut c = SYSTEM_POWER_CAPABILITIES::default();
         // The small file is only good for a fast start.
-        let able = unsafe { GetPwrCapabilities(&mut c) } && c.SystemS4 && c.HiberFilePresent && c.HiberFileType != HIBERFILE_REDUCED;
+        let able = unsafe { GetPwrCapabilities(&mut c) && IsPwrHibernateAllowed() } && c.SystemS4 && c.HiberFilePresent && c.HiberFileType != HIBERFILE_REDUCED;
         able && super::reg_u32(super::HKEY_LOCAL_MACHINE, MENU, "ShowHibernateOption") != Some(0)
     }
     /// With `recovery`, Windows shows its recovery options before it starts again.

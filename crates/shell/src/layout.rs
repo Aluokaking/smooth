@@ -250,6 +250,29 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
 
+/// Centre the idle row or the expanded card in this monitor's work area.
+pub fn spotlight(st: &State, ctx: Ctx, work: Rect, scale: f32) -> Rect {
+    use crate::views::spotlight as start;
+    let (w, h) = start::size(st, Ctx { w: work.w, h: work.h, ..ctx });
+    let buttons = if start::searching(st) { 0.0 } else { start::BUTTONS_WIDTH };
+    // Snap one margin in physical pixels and mirror it. Rounding the two edges
+    // independently can put the extra pixel on opposite sides as the row opens.
+    let margin = ((work.w - w - buttons) * 0.5 * scale).round() / scale;
+    rect(work.x + margin, work.y + start::top(work.h), work.w - 2.0 * margin - buttons, h)
+}
+
+/// On short screens lift the row just enough to keep the menu below its button.
+pub fn spotlight_power(work: Rect, field: &mut Rect, size: (f32, f32)) -> Rect {
+    use crate::state::SpotButton;
+    use crate::views::spotlight as start;
+    let below = field.h + 10.0;
+    let h = size.1.min((work.h - below - MARGIN).max(1.0));
+    field.y = field.y.min(work.bottom() - MARGIN - h - below).max(work.y);
+    let right = start::button_rect(*field, SpotButton::Power).right().min(work.right() - MARGIN);
+    let w = size.0.min((work.w - 2.0 * MARGIN).max(1.0));
+    rect((right - w).max(work.x + MARGIN), field.y + below, w, h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +287,69 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn spotlight_stays_centred_on_the_work_area_at_one_height() {
+        use crate::state::{Field, SpotButton};
+        use crate::surface::px;
+        use crate::views::spotlight as start;
+        for (area, scale) in [
+            (rect(86.0, 30.0, 1354.0, 850.0), 1.0),
+            (rect(0.0, 0.0, 570.0, 410.0), 1.0),
+            (rect(0.0, 0.0, 1366.0, 720.0), 1.5),
+            (rect(55.0, 19.0, 1851.0, 989.0), 1.25),
+            (rect(0.0, 0.0, 3840.0, 2160.0), 1.5 * 1.14),
+        ] {
+            let work = area.scale(1.0 / scale);
+            let (ctx, mut st) = screen(work.right(), work.bottom() + 48.0);
+            let idle = spotlight(&st, ctx, work, scale);
+            assert_eq!(idle.h, start::HEIGHT);
+            let last = px(start::button_rect(idle, SpotButton::Power), scale);
+            let row = px(idle, scale);
+            assert_eq!(row.x - area.x, area.right() - last.right());
+            assert_eq!(row.y, (area.y + area.h * 0.40).round());
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+            st.results = vec![crate::search::results(&st, "a")[0].clone(); 10];
+            let panel = px(spotlight(&st, ctx, work, scale), scale);
+            assert_eq!(panel.y, row.y);
+            assert_eq!(panel.x - area.x, area.right() - panel.right());
+            assert!(panel.h > row.h && panel.bottom() <= area.bottom() - MARGIN * scale);
+        }
+    }
+
+    #[test]
+    fn spotlight_fits_one_result_on_a_short_work_area() {
+        use crate::state::Field;
+        let (ctx, mut st) = screen(640.0, 260.0);
+        let work = rect(0.0, 24.0, 640.0, 200.0);
+        let idle = spotlight(&st, ctx, work, 1.0);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+        let card = spotlight(&st, ctx, work, 1.0);
+        assert_eq!(card.y, idle.y);
+        assert!(card.y >= work.y && card.y < work.y + work.h * 0.40);
+        assert!(card.h >= idle.h + 50.0 && card.bottom() <= work.bottom() - MARGIN);
+    }
+
+    #[test]
+    fn spotlight_power_stays_below_the_button_and_above_the_taskbar() {
+        use crate::state::{Menu, SpotButton};
+        use crate::views::{menu, spotlight as start};
+        let (ctx, st) = screen(1440.0, 900.0);
+        let size = menu::size(&st, &shared(), ctx, &Menu::SpotPower);
+        for height in [810.0, 410.0, 260.0] {
+            let work = rect(64.0, 30.0, 1300.0, height);
+            let mut field = spotlight(&st, ctx, work, 1.0);
+            let menu = spotlight_power(work, &mut field, size);
+            let button = start::button_rect(field, SpotButton::Power);
+            assert_eq!(menu.right(), button.right());
+            assert_eq!(menu.y, button.bottom() + 10.0);
+            assert!(field.y >= work.y && menu.bottom() <= work.bottom() - MARGIN);
+            if height == 810.0 {
+                assert_eq!(field.y, work.y + height * 0.40);
+                assert_eq!(menu.h, size.1);
+            }
+        }
+    }
+
     /// All of it, and not at the very edge.
     fn on_screen(ctx: Ctx, r: Rect) -> bool {
         r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= MARGIN && r.bottom() <= ctx.h - MARGIN

@@ -7,7 +7,7 @@ use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use smooth_compose::{Backdrop, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::date::Date;
@@ -209,7 +209,11 @@ impl Body {
                 if self.limit() > 0.0 {
                     soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
                 }
-                kids.InsertAtBottom(&l.visual)?;
+                if let Some(f) = self.ring.as_ref().filter(|_| cx.st.spot_lens(w)) {
+                    kids.InsertAbove(&l.visual, &f.visual)?;
+                } else {
+                    kids.InsertAtBottom(&l.visual)?;
+                }
             }
         }
         if !self.pins.is_empty() || !self.out.pin_cells.is_empty() && cx.st.pin_drag.is_some() {
@@ -218,8 +222,16 @@ impl Body {
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, (self.area.w * k, self.total * k), (2.0 * k).round(), cx.st.pal.accent)?;
-                    kids.InsertAtTop(&f.visual)?;
+                    let area = (self.area.w * k, self.total * k);
+                    let f = if cx.st.spot_lens(w) {
+                        let f = Frame::new(cx.gfx, area, 0.0, cx.st.pal.raised)?;
+                        kids.InsertAtBottom(&f.visual)?;
+                        f
+                    } else {
+                        let f = Frame::new(cx.gfx, area, (2.0 * k).round(), cx.st.pal.accent)?;
+                        kids.InsertAtTop(&f.visual)?;
+                        f
+                    };
                     self.ring = Some(f);
                 }
                 self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
@@ -1181,13 +1193,23 @@ pub struct Surface {
 }
 
 impl Surface {
+    fn style(glass: &Glass, cx: &Cx, style: &GlassStyle, what: &What) -> Result<()> {
+        if cx.st.spot_lens(what) {
+            let mut style = style.clone();
+            if let Backdrop::Liquid(ls) = &mut style.backdrop {
+                ls.params = ls.params.spotlight();
+            }
+            return glass.style(&style, &cx.st.pal);
+        }
+        glass.style(style, &cx.st.pal)
+    }
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
-        if matches!(what, What::Menu(_) | What::StartFolder(_)) {
+        if matches!(what, What::Menu(_) | What::StartFolder(_)) && !cx.st.spot_lens(what) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        Self::style(&glass, cx, style, what)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -1279,7 +1301,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        Self::style(&self.glass, cx, style, &self.what)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

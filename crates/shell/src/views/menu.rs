@@ -314,6 +314,21 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
+        Menu::SpotPower => vec![
+            i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+            i(g::MOON, tr("Sleep"), if st.can_sleep { Act::Session(Session::Sleep) } else { Act::None }),
+            i(g::HIBERNATE, tr("Hibernate"), if st.can_hibernate { Act::Session(Session::Hibernate) } else { Act::None }),
+            None,
+            i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+            i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+        ],
+        Menu::ResultActions(n) => {
+            let mut actions = vec![i(g::RIGHT, tr("Open"), Act::Result(*n))];
+            if let Some(hit) = st.results.get(*n) {
+                actions.extend(hit.more.iter().map(|(glyph, label, act)| i(*glyph, label, act.clone())));
+            }
+            actions
+        }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
@@ -436,7 +451,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let cols = columns(m);
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
-    let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
+    let h = if *m == Menu::SpotPower {
+        height(&v, 39.0)
+    } else if scrolls(m) {
+        height(&v, ROW).min(SEEN)
+    } else {
+        height(first, row_height(ctx, first))
+    };
     ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
 }
 
@@ -451,7 +472,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         return;
     }
     let (n, w) = (items.len().div_ceil(columns(m)), a.w / columns(m) as f32);
-    let row = row_height(ui.ctx, &items[..n]);
+    let row = if *m == Menu::SpotPower { (a.h - GAP) / 5.0 } else { row_height(ui.ctx, &items[..n]) };
     while !items.is_empty() {
         let rest = items.split_off(n.min(items.len()));
         rows(ui, a.cut_left(w), std::mem::replace(&mut items, rest), row);
@@ -477,6 +498,13 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
+        if matches!(i.act, Act::None) && matches!(i.glyph, g::MOON | g::HIBERNATE) {
+            let mut q = r.inset(11.0, 0.0);
+            ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, c.faint);
+            q.cut_left(12.0);
+            ui.text(&i.label, q, 13.0, 400, c.faint);
+            continue;
+        }
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
@@ -492,6 +520,20 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spotlight_power_offers_only_supported_sleep_actions() {
+        let mut st = crate::ui::tests::state();
+        for (sleep, hibernate) in [(false, false), (true, false), (false, true), (true, true)] {
+            (st.can_sleep, st.can_hibernate) = (sleep, hibernate);
+            let menu: Vec<_> = items(&st, crate::ui::tests::screen(900.0), &Menu::SpotPower).into_iter().flatten().map(|i| i.act).collect();
+            assert_eq!(menu.len(), 5);
+            assert!(matches!(menu[0], Act::Session(Session::Lock)));
+            assert_eq!(matches!(menu[1], Act::Session(Session::Sleep)), sleep);
+            assert_eq!(matches!(menu[2], Act::Session(Session::Hibernate)), hibernate);
+            assert!(matches!(menu[3], Act::Session(Session::Restart)));
+            assert!(matches!(menu[4], Act::Session(Session::ShutDown)));
+        }
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

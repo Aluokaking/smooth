@@ -247,7 +247,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate {
+        if name == "Weather" && st.weather.is_none() || name == "Hibernate" && !st.can_hibernate || name == "Sleep" && !st.can_sleep {
             continue;
         }
         // Nobody wants the computer to restart because of a slip in "reset".

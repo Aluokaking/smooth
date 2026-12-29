@@ -140,6 +140,9 @@ fn over(st: &State) -> Toast {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
+    if name.starts_with("start-") {
+        st.cfg.search.start_at = smooth_core::config::StartAt::Pill;
+    }
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
@@ -477,6 +480,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
+        "spotlight-power" => What::Menu(Menu::SpotPower),
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-date" => What::Menu(Menu::Date),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
@@ -840,7 +844,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                 }
                 let o = ui.done();
                 if let Some((r, q)) = o.ring {
-                    p.stroke(r, q, 2.0, st.pal.accent);
+                    if st.spot_lens(w) {
+                        p.fill(r, q, st.pal.raised);
+                    } else {
+                        p.stroke(r, q, 2.0, st.pal.accent);
+                    }
                 }
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);
@@ -883,7 +891,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, s.1 + 80.0)
+            let extra = if *x == What::Start && st.spotlight() && !views::spotlight::searching(st) { views::spotlight::BUTTONS_WIDTH } else { 0.0 };
+            (s.0 + extra + 80.0, s.1 + 80.0)
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
@@ -921,7 +930,15 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
+                let size = views::size(st, sh, ctx, x);
+                let r = rect(40.0, 40.0, size.0, size.1);
+                if *x == What::Start && st.spotlight() && !views::spotlight::searching(st) {
+                    for b in SpotButton::ALL {
+                        let button = views::spotlight::button_rect(r, b);
+                        glass(p, st, button, button.h * 0.5);
+                        view(p, st, ctx, &What::SpotButton(b), button, 0.0);
+                    }
+                }
                 glass(p, st, r, views::radius(st, x, (r.w, r.h)));
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {

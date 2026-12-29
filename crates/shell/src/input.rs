@@ -420,6 +420,9 @@ impl App {
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
+                if matches!(slot, Slot::SpotButton(_)) {
+                    let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.glass.lift((0.0, 0.0), cx.motion.feedback()));
+                }
                 if let Slot::Bar(i) = slot {
                     self.screens[k].lift(i, false, self.motion);
                 }
@@ -430,6 +433,9 @@ impl App {
         }
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+            if matches!(slot, Slot::SpotButton(_)) && !self.motion.reduced {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.glass.lift((0.0, -2.0 * cx.scale), cx.motion.feedback()));
+            }
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(i, true, self.motion);
             }
@@ -746,7 +752,7 @@ impl App {
                 Grab::Text(*f, slot)
             }
             _ => {
-                if button == Button::Left && matches!(slot, Slot::Bar(_)) {
+                if button == Button::Left && matches!(slot, Slot::Bar(_) | Slot::SpotButton(_)) {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
@@ -780,7 +786,7 @@ impl App {
         let on = if down { self.motion.feedback() } else { self.motion.bounce() };
         let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
         // Letting go always counts, whatever the island has become since.
-        if !down || island && !self.motion.reduced {
+        if !down || (island || matches!(slot, Slot::SpotButton(_))) && !self.motion.reduced {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
         }
     }
@@ -1272,7 +1278,7 @@ impl App {
     fn composing(&self) -> bool {
         self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
     }
-    fn cancel_ime(&mut self) {
+    pub fn cancel_ime(&mut self) {
         if let Some(f) = self.st.field {
             if let Some(t) = self.st.drafts.get_mut(&f) {
                 if t.preedit.take().is_some() {
@@ -1413,6 +1419,7 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                self.reveal = self.st.spotlight();
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -1448,6 +1455,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
+            VK_LEFT | VK_RIGHT if self.shown.menu.as_ref().is_some_and(|m| matches!(m.what, What::Menu(Menu::ResultActions(_)))) && (k == VK_LEFT) != self.st.rtl => return self.leave_menu(),
             VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
@@ -1479,8 +1487,9 @@ impl App {
             // The letters stand in rows, other menus are read down.
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = if self.st.spotlight() { self.st.results.len() } else { self.st.results.len().min(crate::views::start::ROWS) };
                 if n > 0 {
+                    self.reveal = self.st.spotlight();
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
                 }
@@ -1563,6 +1572,16 @@ impl App {
         let Some((n, slot)) = self.front() else { return false };
         let Some(s) = self.screens[n].surface(slot) else { return false };
         let order = s.page.order();
+        if self.st.spotlight() {
+            if !on || self.focus.is_none() && !self.st.drafts.get(&Field::Search).is_some_and(at_end) {
+                return false;
+            }
+            let Some(p) = order.into_iter().find(|p| s.page.spot(*p).is_some_and(|spot| matches!(spot.act, Act::Result(i) if i == self.st.selected))) else { return false };
+            let Some((_, r)) = self.screens[n].spot(slot, p) else { return false };
+            let x = if self.st.rtl { r.x } else { r.right() };
+            self.open_menu(What::Menu(Menu::ResultActions(self.st.selected)), self.screens[n].m.id, x, r.y);
+            return true;
+        }
         let open = order.iter().position(|p| s.page.spot(*p).is_some_and(|spot| opens_result(&spot.act, spot.role, self.st.selected)));
         let Some(open) = open else { return false };
         let focus = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2));
@@ -1598,6 +1617,20 @@ impl App {
     fn step(&mut self, by: isize) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
+        if self.st.spotlight() && s.what == What::Start && !crate::views::spotlight::searching(&self.st) {
+            let current = match self.focus {
+                Some((_, Slot::SpotButton(b), _)) => b as isize + 1,
+                _ => 0,
+            };
+            let next = (current + by).rem_euclid(1 + SpotButton::ALL.len() as isize);
+            if next == 0 {
+                self.show_focus(None);
+                self.set_field(Some(Field::Search));
+            } else {
+                self.focus_on(n, Slot::SpotButton(SpotButton::ALL[next as usize - 1]), Place::Chrome(0));
+            }
+            return;
+        }
         let all = s.page.order();
         if all.is_empty() {
             return;
@@ -1731,6 +1764,9 @@ impl App {
             if over != self.st.pointed {
                 self.hover = None;
             }
+        }
+        if self.focus.is_none() && self.shown.menu.as_ref().is_some_and(|m| matches!(m.what, What::Menu(Menu::ResultActions(_)))) {
+            self.step(1);
         }
         if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {

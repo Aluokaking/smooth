@@ -111,6 +111,9 @@ fn shown_height(st: &State) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.spotlight() {
+        return super::spotlight::size(st, ctx);
+    }
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
@@ -133,6 +136,9 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 }
 
 pub fn draw(ui: &mut Ui) {
+    if ui.st.spotlight() {
+        return super::spotlight::draw(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
@@ -349,6 +355,9 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
 }
 
 pub fn body(ui: &mut Ui) {
+    if ui.st.spotlight() {
+        return super::spotlight::body(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if st.cfg.search.pinned {
