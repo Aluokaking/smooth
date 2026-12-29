@@ -50,7 +50,8 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
-        What::Start => tr("Start").into(),
+        What::Start => tr("Spotlight Search").into(),
+        What::StartButton(b) => start::button(*b).1.into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
@@ -86,6 +87,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::StartButton(_) => VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -145,8 +147,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
-        // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Start => (format!("start{}", start::searching(st)), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -160,6 +161,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::StartButton(_) => (start::HEIGHT, start::HEIGHT),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -188,6 +190,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
+        What::Start if h > start::HEIGHT => 26.0,
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -201,6 +204,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
+        What::StartButton(b) => start::draw_button(ui, *b),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),

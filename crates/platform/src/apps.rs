@@ -91,6 +91,13 @@ pub fn installed() -> Vec<App> {
         let t = a.target.to_lowercase();
         !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
+    // Old per-user shortcuts can survive a machine-wide update. Only probe local
+    // duplicates on this worker, never on the search/typing thread.
+    let mut counts = std::collections::HashMap::new();
+    for a in &v {
+        *counts.entry(a.name.to_lowercase()).or_insert(0usize) += 1;
+    }
+    v.retain(|a| counts[&a.name.to_lowercase()] == 1 || !a.target.to_lowercase().ends_with(".exe") || a.target.get(1..3) != Some(":\\") || !matches!(Path::new(&a.target).try_exists(), Ok(false)));
     let entries = Entries::new(entries());
     let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";
     for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
@@ -229,21 +236,79 @@ fn behind(id: &str) -> (String, String) {
     (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
 }
 
-/// The icon of an app id or of any file. `px` is the wanted size in pixels.
+/// The icon of an app id or of any file. All shell work stays on the icon worker.
 pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
-    unsafe {
-        let it = item(id).ok()?;
-        if let Some(p) = drawn(&it, px) {
-            return Some(image::trim(p));
+    let it = item(id).ok()?;
+    let px = px.clamp(16, 256);
+    let ext = |s: &str, e: &str| Path::new(s).extension().is_some_and(|x| x.eq_ignore_ascii_case(e));
+    if ext(id, "lnk") {
+        if let Some(pic) = link_icon(id, px) {
+            return Some(pic);
         }
+    }
+    let target = it.cast::<IShellItem2>().map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default();
+    let exe = if ext(&target, "exe") { &target } else { id };
+    let package = id.contains('!') && !id.contains(":\\");
+    if let Some(p) = drawn(&it, px) {
+        return Some(p);
+    }
+    if !package && ext(exe, "exe") && exe.contains(":\\") {
+        // AppsFolder's IExtractIcon can decline a requested size (S_FALSE).
+        // Direct extraction scales the actual resource instead of returning the
+        // Explorer tile with a 48px icon and a rectangular outline. If there is
+        // no resource let the caller try the window/registered icon or initials.
+        return resource(exe, 0, px);
+    }
+    unsafe {
+        // Packaged apps expose their scale/theme-aware assets via AppsFolder.
+        // For ordinary files stay within the extra-large list's native size.
+        let side = if package { px } else { px.min(48) };
         let f: IShellItemImageFactory = it.cast().ok()?;
-        let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY).ok()?;
+        let b = f.GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
         let p = image::from_hbitmap(b);
         let _ = DeleteObject(b.into());
         p.map(image::trim)
+    }
+}
+
+fn resource(path: &str, index: i32, px: i32) -> Option<Pixels> {
+    let mut expanded = vec![0u16; 32_768];
+    unsafe {
+        let n = ExpandEnvironmentStringsW(&HSTRING::from(path.trim_matches('"')), Some(&mut expanded));
+        if n == 0 || n as usize > expanded.len() {
+            return None;
+        }
+        let mut h = HICON::default();
+        SHDefExtractIconW(PCWSTR(expanded.as_ptr()), index, 0, Some(&mut h), None, px as u32).ok().ok()?;
+        take_icon(h).map(image::trim)
+    }
+}
+
+fn take_icon(h: HICON) -> Option<Pixels> {
+    if h.is_invalid() {
+        return None;
+    }
+    let p = image::from_hicon(h);
+    let _ = unsafe { DestroyIcon(h) };
+    p.filter(|p| p.bgra.chunks_exact(4).any(|c| c[3] != 0))
+}
+
+/// Respect the shortcut's explicit resource (including negative resource IDs)
+/// before considering the executable. Loading a link does not resolve or launch it.
+fn link_icon(path: &str, px: i32) -> Option<Pixels> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
+        let (mut buf, mut index) = (vec![0u16; 32_768], 0);
+        link.GetIconLocation(&mut buf, &mut index).ok()?;
+        let path = crate::util::text(&buf);
+        if path.is_empty() {
+            return None;
+        }
+        resource(&path, index, px)
     }
 }
 /// Is there an icon in this program? Some only give one to their windows.
@@ -257,15 +322,12 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
         let (mut path, mut index, mut flags) = ([0u16; 1024], 0, 0);
         x.GetIconLocation(GIL_FORSHELL, &mut path, &mut index, &mut flags).ok()?;
-        let mut h = HICON::default();
         if flags & GIL_NOTFILENAME == 0 {
-            SHDefExtractIconW(PCWSTR(path.as_ptr()), index, 0, Some(&mut h), None, px as u32).ok().ok()?;
-        } else {
-            x.Extract(PCWSTR(path.as_ptr()), index as u32, Some(&mut h), None, px as u32).ok()?;
+            return resource(&crate::util::text(&path), index, px);
         }
-        let p = image::from_hicon(h);
-        let _ = DestroyIcon(h);
-        p
+        let mut h = HICON::default();
+        x.Extract(PCWSTR(path.as_ptr()), index as u32, Some(&mut h), None, px as u32).ok()?;
+        take_icon(h).map(image::trim)
     }
 }
 /// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
@@ -609,6 +671,22 @@ mod tests {
             let _ = CloseHandle(stop);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn shortcut_uses_its_own_icon_even_if_the_program_has_none() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let at = std::env::temp_dir().join(format!("smooth-icon-{}.lnk", std::process::id()));
+        let target = std::env::current_exe().unwrap();
+        let explorer = r"%SystemRoot%\explorer.exe";
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            l.SetPath(&HSTRING::from(target.as_os_str())).unwrap();
+            l.SetIconLocation(&HSTRING::from(explorer), 0).unwrap();
+            l.cast::<IPersistFile>().unwrap().Save(&HSTRING::from(at.as_os_str()), true).unwrap();
+        }
+        let pic = icon(&at.to_string_lossy(), 96);
+        let _ = std::fs::remove_file(&at);
+        assert_eq!(pic.unwrap(), resource(explorer, 0, 96).unwrap());
     }
     #[test]
     fn a_shortcut_keeps_its_arguments() {

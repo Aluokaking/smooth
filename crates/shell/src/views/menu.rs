@@ -118,7 +118,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
-            i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
+            i(g::NIGHT, tr("Hibernate"), Act::Session(Session::Hibernate)),
             None,
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
@@ -188,12 +188,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+fn row_height(m: &Menu) -> f32 {
+    if *m == Menu::Power {
+        39.0
+    } else {
+        ROW
+    }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let has_sub = v.iter().flatten().any(|i| i.submenu);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0 + if has_sub { 18.0 } else { 0.0 }, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + 68.0 + if has_sub { 18.0 } else { 0.0 }, v.iter().map(|i| if i.is_some() { row_height(m) } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -205,7 +213,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(ROW);
+        let r = a.cut_top(row_height(m));
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
@@ -223,7 +231,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {
-            ui.p.icon(i.glyph, place, 14.0, if i.disabled { c.dim } else if i.bad { c.bad } else { c.dim });
+            ui.p.icon(i.glyph, place, if *m == Menu::Power { 16.0 } else { 14.0 }, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
         if i.submenu {
@@ -231,6 +239,22 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.icon(g::RIGHT, chev, 11.0, c.dim);
             q.cut_right(4.0);
         }
-        ui.text(&i.label, q, 13.0, 400, col);
+        ui.text(&i.label, q, if *m == Menu::Power { 14.5 } else { 13.0 }, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_actions_require_an_explicit_menu_choice() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        let actions = items(&st, 0, &Menu::Power).into_iter().flatten().map(|i| i.act).collect::<Vec<_>>();
+        assert!(matches!(
+            actions.as_slice(),
+            [Act::Session(Session::Lock), Act::Session(Session::Sleep), Act::Session(Session::Hibernate), Act::Session(Session::Restart), Act::Session(Session::ShutDown),]
+        ));
     }
 }

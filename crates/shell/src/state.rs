@@ -26,6 +26,7 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    StartButton(StartButton),
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -45,6 +46,22 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+}
+
+impl What {
+    pub fn spotlight(&self) -> bool {
+        matches!(self, Self::Start | Self::StartButton(_) | Self::Menu(Menu::Power))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartButton {
+    Clipboard,
+    Settings,
+    Power,
+}
+impl StartButton {
+    pub const ALL: [Self; 3] = [Self::Clipboard, Self::Settings, Self::Power];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +152,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,

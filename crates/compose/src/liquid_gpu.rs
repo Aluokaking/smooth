@@ -308,6 +308,19 @@ pub struct LiquidParams {
 }
 
 impl LiquidParams {
+    /// Keep text legible even when the 56 DIP search field is too short to get
+    /// the panel shader's extra diffusion. The rim still samples the live desktop.
+    pub fn spotlight(mut self) -> Self {
+        self.edge = 16.0;
+        self.refraction *= 0.65;
+        self.dispersion *= 0.42;
+        self.blur_mix = self.blur_mix.max(0.91);
+        self.blur_lod = self.blur_lod.max(3.5);
+        self.tint_mix = 0.32 + self.tint_mix * 0.56;
+        self.highlight *= 0.72;
+        self
+    }
+
     /// Build Atrium-inspired Liquid or Frosted parameters from Smooth's theme, tint (0.3..0.95), and refraction (0..60).
     pub fn from_look(dark: bool, frosted: bool, tint: f32, refraction: f32, accent: Color) -> Self {
         let tint_norm = ((tint - 0.3) / 0.65).clamp(0.0, 1.0);

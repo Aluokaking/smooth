@@ -4,6 +4,7 @@ use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
+use std::collections::HashSet;
 
 /// Pages of Windows settings people look for, with words they might type.
 const PAGES: &[(&str, &str, char)] = &[
@@ -94,6 +95,66 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Suppress installer utilities and documentation in search only. Keep the full
+/// app catalogue for existing pins, task grouping, icon lookup and uninstall.
+fn auxiliary(name: &str, target: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    let exe = target.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+    let tools = ["uninstall", "uninstaller", "readme", "manual", "documentation", "help", "diagnostic", "diagnostics", "repair"];
+    name.split(|c: char| !c.is_alphanumeric()).any(|word| tools.contains(&word))
+        || ["odbc data sources", "add a new tap", "application verifier", "memory diagnostic", "read me"].iter().any(|s| name.starts_with(s))
+        || ["卸载", "使用手册", "帮助文档", "诊断工具", "修复工具", "自述文件"].iter().any(|s| name.contains(s))
+        || exe.starts_with("unins") && exe.ends_with(".exe")
+        || matches!(exe.as_str(), "odbcad32.exe" | "appverif.exe" | "mdsched.exe")
+}
+
+fn app_results(st: &State, q: &str, v: &mut Vec<Hit>) {
+    let mut matches = Vec::new();
+    for a in &st.apps {
+        let Some(score) = search::score(q, &a.name) else { continue };
+        if auxiliary(&a.name, &a.target) {
+            continue;
+        }
+        let known = st.tasks.iter().any(|t| t.id == a.id) || st.cfg.bar.start_pins.as_deref().unwrap_or_else(|| st.pins()).contains(&a.id);
+        let rank = score + if known { 25 } else { 0 };
+        matches.push((a, rank));
+    }
+    // Prefer the stable, registered AppsFolder ID to a versioned path alias.
+    matches.sort_by_key(|(a, rank)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.id.len()));
+    let (mut names, mut targets) = (HashSet::new(), HashSet::new());
+    for (a, rank) in matches {
+        let name = a.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let target = a.target.trim().trim_matches('"').replace('/', "\\").to_lowercase();
+        if names.contains(&name) || !target.is_empty() && targets.contains(&target) {
+            continue;
+        }
+        names.insert(name);
+        targets.insert(target);
+        v.push(app_hit(st, &a.id, rank));
+    }
+}
+
+/// Give recent matches a head start while the Windows index answers.
+fn recent(st: &State, q: &str, v: &mut Vec<Hit>) {
+    if st.cfg.search.recent && q.chars().count() >= 2 {
+        for (name, path) in &st.recent {
+            if search::score(q, name).is_some_and(|s| s >= 250) {
+                v.push(file_hit(&smooth_platform::files::Hit { name: name.clone(), path: path.clone(), folder: false }));
+            }
+        }
+    }
+}
+
+pub fn files(st: &mut State, q: &str, indexed: &[smooth_platform::files::Hit]) {
+    let mut results = std::mem::take(&mut st.results);
+    results.retain(|h| !matches!(h.icon, IconRef::File(_)));
+    recent(st, q, &mut results);
+    results.extend(indexed.iter().map(file_hit));
+    sort(&mut results);
+    st.selected = st.selected.min(results.len().saturating_sub(1));
+    st.results = results;
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -112,17 +173,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
-    for a in &st.apps {
-        if let Some(s) = search::score(q, &a.name) {
-            // Something already open or pinned is more likely to be meant.
-            let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, &a.id, s + known));
-        }
-    }
-    let commands: [(&'static str, char, Act); 13] = [
+    app_results(st, q, &mut v);
+    recent(st, q, &mut v);
+    let commands: [(&'static str, char, Act); 14] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
+        ("Hibernate", g::NIGHT, Act::Session(Session::Hibernate)),
         ("Restart", g::RESTART, Act::Session(Session::Restart)),
         ("Shut down", g::POWER, Act::Session(Session::ShutDown)),
         ("Sign out", g::SIGN_OUT, Act::Session(Session::SignOut)),
@@ -151,6 +208,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
+                if v.iter().any(|h| matches!(&h.act, Act::Launch(app) if *app == id || h.title.eq_ignore_ascii_case(&w.title))) {
+                    continue;
+                }
                 v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
             }
         }
@@ -163,7 +223,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     sort(&mut v);
     v
 }
-pub fn sort(v: &mut [Hit]) {
+fn sort(v: &mut Vec<Hit>) {
+    let mut paths = HashSet::new();
+    v.retain(|h| match &h.icon {
+        IconRef::File(p) => paths.insert(p.to_lowercase()),
+        _ => true,
+    });
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
@@ -200,6 +265,40 @@ mod tests {
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
     }
+    #[test]
+    fn app_aliases_and_maintenance_links_do_not_fill_the_list() {
+        let mut st = state();
+        let app = |name: &str, id: &str, exe: &str| smooth_platform::apps::App { id: id.into(), name: name.into(), target: exe.into(), ..Default::default() };
+        st.apps = vec![
+            app("Microsoft Edge", "{versioned}", r"C:\V2\Edge.exe"),
+            app("Microsoft Edge", "MSEdge", r"C:\Edge.exe"),
+            app("Microsoft Edge browser", "alias", "c:/EDGE.exe"),
+            app("Microsoft Edge Help", "manual", ""),
+            app("Uninstall Microsoft Edge", "gone", ""),
+            app("AI  录音笔", "voice", ""),
+            app("AI 录音笔", "voice2", ""),
+            app("AI Studio", "studio", ""),
+        ];
+        let apps = |q: &str| results(&st, q).into_iter().filter_map(|h| if let Act::Launch(id) = h.act { Some(id) } else { None }).collect::<Vec<_>>();
+        assert_eq!(apps("edge"), ["MSEdge"]);
+        assert_eq!(apps("录音笔").len(), 1);
+        assert_eq!(apps("ai").len(), 2);
+        for name in ["ODBC Data Sources (64-bit)", "Add a new TAP adapter", "Repair Edge", "ReadMe", "Diagnostics", "卸载哔哩哔哩"] {
+            assert!(auxiliary(name, ""), "{name}");
+        }
+        assert!(!auxiliary("Helper Studio", ""));
+    }
+
+    #[test]
+    fn recent_and_indexed_files_share_one_result_below_the_app() {
+        let mut st = state();
+        st.recent = vec![("notepad.txt".into(), r"C:\Notepad.txt".into())];
+        st.results = results(&st, "notepad");
+        files(&mut st, "notepad", &[smooth_platform::files::Hit { name: "notepad.txt".into(), path: r"c:\notepad.txt".into(), folder: false }]);
+        assert!(matches!(st.results[0].act, Act::Launch(_)));
+        assert_eq!(st.results.iter().filter(|h| matches!(h.icon, IconRef::File(_))).count(), 1);
+    }
+
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
         let mut st = state();

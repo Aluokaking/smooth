@@ -50,6 +50,7 @@ pub enum Backdrop {
     Solid,
 }
 
+#[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
@@ -537,23 +538,31 @@ impl Glass {
         self.anchor.get()
     }
     /// Fade and scale in from the point nearest its owner.
-    pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
+    pub fn pop_in(&self, from: (f32, f32), time: Duration, spring: Option<Spring>) -> Result<()> {
         self.show()?;
         if time.is_zero() {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        if spring.is_some() {
+            scale(&self.root, Some(0.94), 1.0, spring, Duration::ZERO)
+        } else {
+            zoom(&self.root, Some(0.93), 1.0, time)
+        }
     }
-    pub fn pop_out(&self, time: Duration) -> Result<()> {
+    pub fn pop_out(&self, time: Duration, spring: Option<Spring>) -> Result<()> {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        zoom(&self.root, None, 0.96, time)
+        if spring.is_some() {
+            scale(&self.root, None, 0.96, spring, Duration::ZERO)
+        } else {
+            zoom(&self.root, None, 0.96, time)
+        }
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {

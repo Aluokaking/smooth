@@ -205,6 +205,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-power" => What::Menu(Menu::Power),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -438,7 +439,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 views::body(&mut ui, w);
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
-                    p.stroke(r, q, 2.0, st.pal.accent);
+                    if *w == What::Start {
+                        p.fill(r, q, st.pal.raised);
+                    } else {
+                        p.stroke(r, q, 2.0, st.pal.accent);
+                    }
                 }
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);
@@ -456,7 +461,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, s.1 + 80.0)
+            let extra = if *x == What::Start && !views::start::searching(st) { views::start::BUTTONS_WIDTH } else { 0.0 };
+            (s.0 + extra + 80.0, s.1 + 80.0)
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
@@ -476,7 +482,15 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
+                let size = views::size(st, sh, ctx, x);
+                let r = rect(40.0, 40.0, size.0, size.1);
+                if *x == What::Start && !views::start::searching(st) {
+                    for b in StartButton::ALL {
+                        let button = views::start::button_rect(r, b);
+                        glass(p, st, button, button.h * 0.5);
+                        view(p, st, ctx, &What::StartButton(b), button);
+                    }
+                }
                 glass(p, st, r, views::radius(x, r.h));
                 view(p, st, ctx, x, r);
             }

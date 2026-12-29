@@ -34,7 +34,12 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
         return image::load(key, 96).ok();
     }
-    // Without an icon in the program Windows would only give a blank one.
-    let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
-    own.or_else(|| apps::icon(key, SIZE.load(Relaxed))).or_else(|| apps::sender_icon(key))
+    // Programs without a resource sometimes assign an icon only to their windows.
+    let window_first = window.is_some() && ext == "exe" && !apps::has_icon(key);
+    if window_first {
+        if let Some(pic) = window.and_then(wins::icon) {
+            return Some(pic);
+        }
+    }
+    apps::icon(key, SIZE.load(Relaxed)).or_else(|| apps::sender_icon(key)).or_else(|| window.filter(|_| !window_first).and_then(wins::icon))
 }

@@ -263,7 +263,8 @@ impl App {
                 self.save();
                 match s {
                     Session::Lock => util::session::lock(),
-                    Session::Sleep => util::session::sleep(),
+                    Session::Sleep => util::session::suspend(false),
+                    Session::Hibernate => util::session::suspend(true),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),

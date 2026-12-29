@@ -76,6 +76,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// Centre the entire group, using the same top edge as results arrive.
+pub fn spotlight(st: &State, ctx: Ctx, work: Rect) -> Rect {
+    use crate::views::start;
+    let (w, h) = start::size(st, Ctx { w: work.w, h: work.h, ..ctx });
+    let buttons = if start::searching(st) { 0.0 } else { start::BUTTONS_WIDTH };
+    rect((work.cx() - (w + buttons) / 2.0).round(), (work.y + work.h * 0.24).round(), w, h)
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
@@ -118,6 +126,28 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn spotlight_stays_centred_on_the_work_area_at_one_height() {
+        use crate::state::{Field, StartButton};
+        use crate::views::start;
+        let (ctx, mut st) = screen(1440.0, 900.0);
+        st.cfg.search.all_apps = true;
+        for work in [rect(86.0, 30.0, 1354.0, 850.0), rect(0.0, 0.0, 570.0, 410.0)] {
+            st.drafts.clear();
+            let idle = spotlight(&st, ctx, work);
+            assert_eq!(idle.h, 56.0);
+            let last = start::button_rect(idle, StartButton::Power);
+            assert!(((idle.x + last.right()) * 0.5 - work.cx()).abs() <= 0.5);
+            assert!((idle.y - work.y - work.h * 0.24).abs() <= 0.5);
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+            st.results = crate::search::results(&st, "a");
+            let panel = spotlight(&st, ctx, work);
+            assert_eq!(panel.y, idle.y);
+            assert!((panel.cx() - work.cx()).abs() <= 0.5);
+            assert!(panel.h > idle.h && panel.bottom() < work.bottom());
+        }
+    }
+
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
         let sh = shared();

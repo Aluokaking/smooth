@@ -358,9 +358,9 @@ pub mod session {
             r
         }
     }
-    pub fn sleep() {
+    pub fn suspend(hibernate: bool) {
         let _ = allow();
-        std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+        std::thread::spawn(move || unsafe { SetSuspendState(hibernate, false, false) });
     }
     pub fn restart() {
         let _ = allow();

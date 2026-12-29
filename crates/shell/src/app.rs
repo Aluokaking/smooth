@@ -748,7 +748,7 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                if !on && !self.soft && here(&self.shown.panel) && !matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Switcher)) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -1099,13 +1099,12 @@ impl App {
             }
             Msg::Recent(v) => {
                 st.recent = v;
+                self.refresh_search();
                 self.dirty |= topic::SEARCH;
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
-                    st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+                    crate::search::files(st, &q, &v);
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1667,11 +1666,9 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
-        let pill_on = self.st.cfg.bar.order.contains(&Island::Pill);
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels || !pill_on => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
@@ -1847,7 +1844,10 @@ impl App {
         self.clear_tray_menu();
         self.shown.tip = None;
         self.cancel(Tick::Tip);
-        self.focus = None;
+        if self.panel() == Some(&What::Start) {
+            self.cancel_ime();
+        }
+        self.show_focus(None);
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
