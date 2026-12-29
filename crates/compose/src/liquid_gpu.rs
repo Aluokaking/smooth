@@ -138,23 +138,18 @@ float3 blurredLod(float2 screenPx, float lod) {
     return c;
 }
 
-float3 sharpBackdrop(float2 screenPx, float2 off) {
-    float3 sharp;
-    sharp.r = bg(screenPx + off * (1.0 + Dispersion), 0.0).r;
-    sharp.g = bg(screenPx + off, 0.0).g;
-    sharp.b = bg(screenPx + off * (1.0 - Dispersion), 0.0).b;
-    return sharp;
-}
-
-float3 refractedBlurred(float2 screenPx, float2 off, float lod) {
-    if (Dispersion <= 0.001) {
-        return blurredLod(screenPx + off, lod);
+float3 refractedDetail(float2 pos, float2 normal, float bend, float lod) {
+    float3 detail = bg(pos, lod);
+    // Keep dispersion subpixel even at high DPI. Fade it out on steep
+    // transitions (e.g. white glyphs) without desaturating the backdrop.
+    float split = min(bend * Dispersion, 0.5);
+    if (split > 0.0) {
+        float2 delta = normal * split;
+        float2 fringe = float2(bg(pos - delta, lod).r, bg(pos + delta, lod).b) - detail.rb;
+        float contrast = max(abs(fringe.x), abs(fringe.y));
+        detail.rb += fringe * (1.0 - smoothstep(0.0, 0.12, contrast));
     }
-    float3 c;
-    c.r = blurredLod(screenPx + off * (1.0 + Dispersion * 0.75), lod).r;
-    c.g = blurredLod(screenPx + off, lod).g;
-    c.b = blurredLod(screenPx + off * (1.0 - Dispersion * 0.75), lod).b;
-    return c;
+    return detail;
 }
 
 float4 main(VSOut i) : SV_Target {
@@ -213,30 +208,23 @@ float4 main(VSOut i) : SV_Target {
     float effEdge = min(Edge, min(halfSize.x, halfSize.y));
     float t = saturate(1.0 - depth / max(effEdge, 1.0));
     float profile = 1.0 - sqrt(saturate(1.0 - t * t));
-    float2 off = -n * Refract * profile;
+    float bend = Refract * profile;
+    float2 samplePx = RectPos + localPx - n * bend;
 
-    float2 screenPx = RectPos + localPx;
-
-    // Bar pills/islands stay crystal-clear liquid glass; large reading panels (Settings, Home, Start)
-    // keep the crisp refracting & RGB-dispersing liquid glass bezel while frosting their interior
-    // so UI text remains effortlessly legible over busy background windows.
+    // The bevel compresses the backdrop most where it bends furthest.
+    // Prefilter just this band, fading back to full detail in the interior.
     float panelFactor = smoothstep(110.0, 240.0, min(RectSize.x, RectSize.y));
     float rimToCenter = smoothstep(0.0, max(effEdge * 1.15, 1.0), depth);
-    float effLod = BlurLod + panelFactor * 1.35 * rimToCenter;
-    float effBlurMix = lerp(
-        BlurMix * lerp(0.35, 1.0, rimToCenter),
-        lerp(BlurMix * 0.40, max(BlurMix, 0.96), rimToCenter),
-        panelFactor
-    );
+    float detailLod = (1.0 - rimToCenter) * lerp(1.5, 2.75, smoothstep(0.0, effEdge * 0.5, bend));
+    float3 detail = refractedDetail(samplePx, n, bend, detailLod);
 
-    float3 col;
-    if (effBlurMix <= 0.001) {
-        col = sharpBackdrop(screenPx, off);
-    } else if (effBlurMix >= 0.999) {
-        col = refractedBlurred(screenPx, off, effLod);
-    } else {
-        col = lerp(sharpBackdrop(screenPx, off), refractedBlurred(screenPx, off, effLod), effBlurMix);
-    }
+    // A shared five-tap sample keeps the diffuse layer colour-coherent.
+    // Large reading panels get extra frost while pills retain clear centres.
+    float effLod = lerp(max(BlurLod, 3.25), BlurLod + panelFactor * 1.35, rimToCenter);
+    float centerMix = lerp(BlurMix, max(BlurMix, 0.96), panelFactor);
+    float rimMix = lerp(0.48, 0.82, BlurMix);
+    float effBlurMix = lerp(rimMix, centerMix, rimToCenter);
+    float3 col = lerp(detail, blurredLod(samplePx, effLod), effBlurMix);
 
     // Vibrancy boost (macOS / Atrium feel) before tint
     float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
@@ -292,7 +280,7 @@ pub struct LiquidParams {
     pub refraction: f32,
     /// Refracting rim width in DIPs (Atrium default: 24.0).
     pub edge: f32,
-    /// Relative RGB chromatic spread (Atrium default: 0.30).
+    /// Fraction of the bend used for each outer channel, capped at half a pixel in the shader.
     pub dispersion: f32,
     /// Mip blur level (0..5.5).
     pub blur_lod: f32,
@@ -308,6 +296,17 @@ pub struct LiquidParams {
 }
 
 impl LiquidParams {
+    // Keep normal displacements linear. Approach the 96 px sampling limit
+    // smoothly so the top of the slider still works on high-DPI screens.
+    fn refraction_px(&self, scale: f32) -> f32 {
+        let px = self.refraction.max(0.0) * scale;
+        if px <= 64.0 {
+            return px;
+        }
+        let excess = px - 64.0;
+        64.0 + excess / (1.0 + excess / 32.0)
+    }
+
     /// Keep text legible even when the 56 DIP search field is too short to get
     /// the panel shader's extra diffusion. The rim still samples the live desktop.
     pub fn spotlight(mut self) -> Self {
@@ -334,12 +333,11 @@ impl LiquidParams {
         };
 
         if frosted {
-            let refr = (refraction * 0.45).clamp(0.0, 28.0);
             Self {
                 frosted: true,
-                refraction: refr,
+                refraction: (refraction * 0.45).clamp(0.0, 28.0),
                 edge: 20.0,
-                dispersion: if refr > 1.0 { 0.12 } else { 0.0 },
+                dispersion: 0.024,
                 blur_lod: 3.4,
                 blur_mix: 0.88,
                 tint_rgb: base_rgb,
@@ -348,13 +346,12 @@ impl LiquidParams {
                 dark,
             }
         } else {
-            // Atrium Liquid preset: clear glass with strong lensing over a 24 DIP rim and vivid RGB dispersion.
-            let refr = refraction.clamp(0.0, 60.0);
+            // Keep the 24 DIP circular lens independent of the subtle colour spread.
             Self {
                 frosted: false,
-                refraction: refr,
+                refraction: refraction.clamp(0.0, 60.0),
                 edge: 24.0,
-                dispersion: if refr > 1.0 { 0.30 } else { 0.0 },
+                dispersion: 0.06,
                 blur_lod: 2.3,
                 blur_mix: 0.28,
                 tint_rgb: base_rgb,
@@ -909,7 +906,6 @@ impl GpuLens {
             let min_half = (rect_w * 0.5).min(rect_h * 0.5).max(1.0);
             let radius = shape.radius.min(min_half).max(1.0);
             let edge = (params.edge * scale).min(min_half).max(1.0);
-            let refract = (params.refraction * scale).clamp(0.0, 96.0);
             // Light from upper-left (-55 deg), matching macOS & Atrium glass specular rim.
             let lx = -0.55f32;
             let ly = -0.835f32;
@@ -921,7 +917,7 @@ impl GpuLens {
                 overlay_size: [overlay.0.max(1.0), overlay.1.max(1.0)],
                 radius,
                 edge,
-                refract,
+                refract: params.refraction_px(scale),
                 dispersion: params.dispersion.clamp(0.0, 0.5),
                 blur_lod: params.blur_lod.clamp(0.0, 6.0),
                 blur_mix: params.blur_mix.clamp(0.0, 1.0),
@@ -963,6 +959,22 @@ impl GpuLens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refraction_keeps_the_full_slider_range_at_high_dpi() {
+        for scale in [1.0, 1.71, 2.0, 3.0] {
+            let mut previous = 0.0;
+            for step in 0..=60 {
+                let glass = LiquidParams::from_look(true, false, 0.6478, step as f32, Color::BLACK);
+                let px = glass.refraction_px(scale);
+                if step as f32 * scale <= 64.0 {
+                    assert_eq!(px, step as f32 * scale);
+                }
+                assert!(px < 96.0 && (step == 0 || px > previous));
+                previous = px;
+            }
+        }
+    }
 
     #[test]
     fn clips_dirty_pixels_and_refreshes_newly_visible_strips() {
