@@ -276,10 +276,7 @@ impl App {
                 }
                 self.later(Tick::Stats, 200);
             }
-            Act::Window(h) => {
-                self.close(false);
-                wins::activate(h);
-            }
+            Act::Window(h) => self.pick_window(h),
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
@@ -823,25 +820,15 @@ impl App {
         // Smooth retains the previous active window while Spotlight has focus. Clicking
         // its icon should return to that window, even if it was in front before Start.
         let spotlight = self.st.spotlight() && self.panel() == Some(&What::Start);
-        let front = w.iter().position(|h| *h == self.st.active && !spotlight);
-        let away = front.is_some_and(|i| wins::minimized(w[i]));
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
-                self.close(false);
-                self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
-            }
-            Some(_) => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
-            }
-            None => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                wins::activate(w[0]);
-            }
+        let front = !spotlight && w.contains(&self.st.active) && !wins::minimized(self.st.active);
+        if front && w.len() == 1 {
+            self.close(false);
+            self.poke(id, Poke::Dip);
+            wins::minimize(w[0]);
+        } else {
+            // The one at the very back comes next, so clicking again goes through all of them.
+            self.pick_window(if front { *w.last().unwrap() } else { w[0] });
+            self.poke(id, Poke::Hop(STEP));
         }
     }
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.
@@ -900,9 +887,8 @@ impl App {
         let Some(w) = window else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.pick_window(w);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
-        wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
