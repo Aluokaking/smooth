@@ -4,6 +4,26 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::{env, fs};
 
+/// Intern the tone-free readings of the BMP CJK blocks. Only a two-byte index
+/// per character and the distinct syllables ship in the launcher.
+fn pinyin_table(out: &Path) {
+    use pinyin::ToPinyin;
+    let mut syllables = vec![""];
+    let mut ids = HashMap::new();
+    let mut indices = Vec::new();
+    for c in '\u{3400}'..='\u{9fff}' {
+        let id = c.to_pinyin().map_or(0, |p| {
+            *ids.entry(p.plain()).or_insert_with(|| {
+                syllables.push(p.plain());
+                u16::try_from(syllables.len() - 1).unwrap()
+            })
+        });
+        indices.extend(id.to_le_bytes());
+    }
+    fs::write(out.join("pinyin.bin"), indices).unwrap();
+    fs::write(out.join("syllables.rs"), format!("&{syllables:?}")).unwrap();
+}
+
 fn squeeze(lines: &[&str]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec(lines.join("\n").as_bytes(), 10)
 }
@@ -15,6 +35,7 @@ fn texts(file: &str) -> impl Iterator<Item = (&str, &str)> {
 fn main() {
     println!("cargo:rerun-if-changed=src/lang");
     let out = env::var("OUT_DIR").expect("cargo says where to");
+    pinyin_table(Path::new(&out));
     let write = |name: String, what: &[u8]| fs::write(Path::new(&out).join(name), what).expect("the packed languages can be written");
     let mut files: Vec<_> = fs::read_dir("src/lang").expect("src/lang").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
     files.sort();

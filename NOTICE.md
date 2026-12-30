@@ -30,7 +30,8 @@ This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
 - **Icons and search.** Removed unwanted icon borders, added fallbacks for blank icons, merged
   duplicate app and file results, and filtered maintenance shortcuts from search. Added bounded
   discovery of portable apps and shortcuts in desktop folders, Start menu shortcuts and Windows
-  App Paths. Search also recognises names typed with different spacing and separators.
+  App Paths. Search also recognises names typed with different spacing and separators. Added
+  full pinyin and initials for Chinese app names, Tab completion and rounded Spotlight icons.
 - **Menus and controls.** Refined native notification-area menus, keyboard navigation, panel layout
   and animations. Localized the new controls and kept upstream Bluetooth, vertical bars and widgets.
 - **Launching apps.** Removed inherited `ELECTRON_RUN_AS_NODE` at startup. Desktop pins keep
@@ -38,6 +39,35 @@ This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
   and reports failures so pending animations stop.
 - **Tests.** Added regression tests for the new behavior and isolated the optional US International
   keyboard layout in the platform tests so single-language Windows installations can run them.
+
+## Chinese search · MIT License
+
+A compact table of Mandarin readings is generated at build time with
+[rust-pinyin](https://github.com/mozillazg/rust-pinyin) 0.11 (plain readings only).
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2016 mozillazg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Atrium Desktop · MIT License
 
@@ -87,7 +117,7 @@ SOFTWARE.
 减轻了文字边缘的色散。按下 <kbd>Win</kbd> 键即可在工作区高度约 40% 处打开水平居中的聚焦搜索框，
 通过圆形按钮访问剪贴板、设置和电源菜单。此次修改还改进了应用图标、搜索去重、维护类快捷方式过滤和原生菜单。
 2026 年 12 月 30 日移植到 v0.7.1 时，保留了上游的搜索记忆、竖向任务栏、蓝牙和原版开始菜单等功能，
-接入了节电模式，并改进了 Electron 应用启动环境和快捷方式处理。
+接入了节电模式，并改进了 Electron 应用启动环境和快捷方式处理。聚焦搜索新增拼音、首字母匹配和 Tab 补全。
 
 感谢 Smooth 的所有贡献者。特别感谢 [wynter-yaxley 和 Atrium Desktop 的贡献者](https://github.com/wynter-yaxley/atrium-desktop)。
 本分支的液态玻璃渲染器借鉴并改编了 Atrium Desktop 的光学折射与玻璃着色器技术。相关部分保留上方的 MIT 版权声明和许可全文。

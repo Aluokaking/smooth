@@ -61,6 +61,39 @@ pub fn draw_button(ui: &mut Ui, b: SpotButton) {
     ui.spot(r, label, HEIGHT * 0.5, act).tip = Some(label.into());
 }
 
+fn picture(ui: &Ui, icon: &IconRef, r: Rect) {
+    if let IconRef::App(id) = icon {
+        if let Some(b) = ui.st.app_icon(id) {
+            // Round the trimmed bitmap's own bounds without cropping a wide icon.
+            let fit = (r.w / b.w as f32).min(r.h / b.h as f32);
+            let area = r.center(b.w as f32 * fit, b.h as f32 * fit);
+            return ui.p.image(&b, area, area.w.min(area.h) * 0.16, 1.0);
+        }
+    }
+    ui.picture(icon, r);
+}
+
+fn suggestion(st: &State) -> Option<&str> {
+    let t = st.drafts.get(&Field::Search)?;
+    let h = st.results.first()?;
+    (st.field == Some(Field::Search)
+        && st.selected == 0
+        && matches!(h.act, Act::Launch(_))
+        && !t.composing()
+        && t.caret == t.len()
+        && t.anchor == t.caret
+        && !t.text.trim().is_empty()
+        && !h.title.eq_ignore_ascii_case(&t.text))
+    .then_some(h.title.as_str())
+}
+
+/// Recheck the editor and top result in case they changed since the last paint.
+pub fn complete(st: &mut State, shown: Option<&str>) -> bool {
+    let Some(title) = shown.filter(|s| suggestion(st) == Some(*s)) else { return false };
+    st.drafts.entry(Field::Search).or_default().set(title);
+    true
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
@@ -75,7 +108,7 @@ pub fn draw(ui: &mut Ui) {
     let expanded = searching(st);
     let top = st.results.first().filter(|_| expanded);
     if let Some(h) = top {
-        ui.picture(&h.icon, field.cut_right(32.0).center(30.0, 30.0));
+        picture(ui, &h.icon, field.cut_right(32.0).center(30.0, 30.0));
         field.cut_right(12.0);
     }
 
@@ -93,17 +126,19 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
     let query = st.draft(Field::Search);
-    if let Some(h) = top.filter(|h| matches!(h.act, Act::Launch(_)) && st.selected == 0) {
-        if editor.is_some_and(|t| !t.composing() && t.caret == t.len() && t.anchor == t.caret) {
-            let rest = h.title.get(..query.len()).filter(|p| p.eq_ignore_ascii_case(query)).map_or("", |_| &h.title[query.len()..]);
-            let hint = format!("{} — {}", rest.trim_start(), tr("Open"));
-            let offset = ui.p.measure(query, FONT, 400) + 5.0;
-            let width = ui.p.measure(&hint, FONT, 400) + 9.0;
-            if width + offset <= field.w {
-                let tag = rect(field.x + offset, field.cy() - 15.0, width, 30.0);
-                ui.p.fill(tag, 7.0, c.track);
-                ui.text(&hint, tag.inset(3.0, 0.0), FONT, 400, c.dim);
-            }
+    if let Some(title) = suggestion(st) {
+        let rest = title.get(..query.len()).filter(|p| p.eq_ignore_ascii_case(query)).map(|_| &title[query.len()..]);
+        let hint = match rest {
+            Some(s) => format!("{}   Tab", s.trim_start()),
+            None => format!("→ {title}   Tab"),
+        };
+        let offset = ui.p.measure(query, FONT, 400) + 5.0;
+        let width = ui.p.measure(&hint, FONT, 400) + 9.0;
+        if width + offset <= field.w {
+            let tag = rect(field.x + offset, field.cy() - 15.0, width, 30.0);
+            ui.p.fill(tag, 7.0, c.track);
+            ui.text(&hint, tag.inset(3.0, 0.0), FONT, 400, c.dim);
+            ui.out.completion = Some(title.into());
         }
     }
     ui.p.fill(rect(18.0, a.y, a.w - 36.0, 1.0), 0.5, c.text.alpha(0.15));
@@ -135,7 +170,7 @@ pub fn body(ui: &mut Ui) {
             continue;
         }
         let mut r = q.inset(12.0, 0.0);
-        ui.picture(&h.icon, r.cut_left(32.0).center(32.0, 32.0));
+        picture(ui, &h.icon, r.cut_left(32.0).center(32.0, 32.0));
         r.cut_left(13.0);
         let w = ui.p.measure(h.kind, 12.5, 400) + 5.0;
         ui.right(h.kind, r.cut_right(w), 12.5, 400, c.dim);
@@ -156,5 +191,39 @@ mod tests {
     #[test]
     fn power_button_only_opens_a_menu() {
         assert!(matches!(button(SpotButton::Power).2, Act::Open(What::Menu(Menu::SpotPower))));
+    }
+
+    #[test]
+    fn tab_only_accepts_a_visible_current_suggestion() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::edit::TextBox;
+        let board = Easel::new();
+        let mut st = state();
+        st.field = Some(Field::Search);
+        for (query, title) in [("wx", "微信"), ("jk", "JKLink-v3.8"), ("微", "微信")] {
+            st.apps = vec![smooth_platform::apps::App { name: title.into(), id: "app".into(), ..Default::default() }];
+            st.drafts.insert(Field::Search, TextBox::new(query));
+            st.results = crate::search::results(&st, query);
+            let hint = |st: &State, w| board.draw(st, screen(900.0), (w, 210.0), draw).completion;
+            assert_eq!(hint(&st, 166.0), None);
+            let shown = hint(&st, 610.0);
+            assert_eq!(shown.as_deref(), Some(title));
+            assert!(!complete(&mut st, None));
+            assert!(!complete(&mut st, Some("old")));
+            st.selected = 1;
+            assert!(!complete(&mut st, shown.as_deref()));
+            st.selected = 0;
+            let t = st.drafts.get_mut(&Field::Search).unwrap();
+            t.anchor = 0;
+            assert!(!complete(&mut st, shown.as_deref()));
+            let t = st.drafts.get_mut(&Field::Search).unwrap();
+            t.anchor = t.caret;
+            t.set_preedit("啊", 1);
+            assert!(!complete(&mut st, shown.as_deref()));
+            st.drafts.get_mut(&Field::Search).unwrap().end_preedit();
+            assert!(complete(&mut st, shown.as_deref()));
+            assert_eq!(st.drafts[&Field::Search], TextBox::new(title));
+            assert_eq!(hint(&st, 610.0), None);
+        }
     }
 }

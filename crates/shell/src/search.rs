@@ -203,12 +203,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
     let aliases = search::app_aliases(q);
+    let pinyin = search::pinyin(q);
     let mut matches = Vec::new();
+    let mut pinyin_app = false;
     for a in &st.apps {
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)).max(aliases(&a.name, &a.target, &a.id)) {
+        let phonetic = pinyin(&a.name);
+        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)).max(aliases(&a.name, &a.target, &a.id)).max(phonetic) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             if !auxiliary(&a.name, &a.target) || a.name.eq_ignore_ascii_case(q) {
+                pinyin_app |= phonetic.is_some();
                 matches.push((a, s + known + habit(&a.id)));
             }
         }
@@ -252,7 +256,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             continue;
         }
         // Nobody wants the computer to restart because of a slip in "reset".
-        let found = |name: &str| if matches!(act, Act::Session(_)) { search::score_exact(q, name) } else { score(name) };
+        let found = |name: &str| if matches!(act, Act::Session(_)) { search::score_exact(q, name) } else { score(name).max(pinyin(name)) };
         if let Some(s) = found(tr(name)).max(found(name)) {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
@@ -268,7 +272,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             let file = tool.then(|| search::program_score(q, url)).flatten();
             search::score(q, tr(name)).max(search::score(q, name)).max(called.map(|s| s - 25)).max(file)
         };
-        let Some(s) = found(q).max(bare.and_then(found)).max(mistaken(tr(name))).max(mistaken(name)) else { continue };
+        let Some(mut s) = found(q).max(bare.and_then(found)).max(mistaken(tr(name))).max(mistaken(name)).max(pinyin(tr(name))) else { continue };
+        // A short abbreviation such as "bl" should launch the app before
+        // suggesting the Bluetooth settings page. Keep exact tool names.
+        if pinyin_app && q.len() == 2 && !tool && s < 1000 {
+            s = s.min(350);
+        }
         // Windows has some of its tools among its apps.
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
@@ -454,6 +463,48 @@ mod tests {
         for q in ["jk unrelated", "社交 jk", "jk+link"] {
             assert!(!results(&st, q).iter().any(|h| h.title == "Voice Chat"), "{q}");
         }
+    }
+    #[test]
+    fn pinyin_launches_apps_without_displacing_names_programs_or_habits() {
+        let mut st = state();
+        let mut add = |name: &str, target: &str| st.apps.push(App { id: name.into(), name: name.into(), target: target.into(), ..Default::default() });
+        for name in ["微信", "哔哩哔哩", "AI 录音笔", "网易云音乐", "5e对战平台", "文件资源管理器", "计算器", "设置", "JKLink-v3.8", "健康", "QQ", "球球", "Microsoft Edge"]
+        {
+            add(name, "");
+        }
+        add("命令提示符", r"C:\Windows\System32\cmd.exe");
+        add("注册表编辑器", r"C:\Windows\regedit.exe");
+        for (q, name) in [
+            ("wx", "微信"),
+            ("weixin", "微信"),
+            ("bl", "哔哩哔哩"),
+            ("blbl", "哔哩哔哩"),
+            ("bili", "哔哩哔哩"),
+            ("bilibili", "哔哩哔哩"),
+            ("lyb", "AI 录音笔"),
+            ("ailyb", "AI 录音笔"),
+            ("luyinbi", "AI 录音笔"),
+            ("wyy", "网易云音乐"),
+            ("wangyiyun", "网易云音乐"),
+            ("zyglq", "文件资源管理器"),
+            ("wjzyglq", "文件资源管理器"),
+            ("jsq", "计算器"),
+            ("sz", "设置"),
+            ("5edzpt", "5e对战平台"),
+            ("dzpt", "5e对战平台"),
+            ("jk", "JKLink-v3.8"),
+            ("edge", "Microsoft Edge"),
+            ("qq", "QQ"),
+            ("cmd", "命令提示符"),
+            ("regedit", "注册表编辑器"),
+        ] {
+            assert_eq!(results(&st, q)[0].title, name, "{q}");
+        }
+        st.apps.push(App { id: "repair".into(), name: "维修".into(), ..Default::default() });
+        st.habits.learn("wx", "repair", 1);
+        assert_eq!(results(&st, "wx")[0].title, "维修");
+        st.apps.push(App { id: "wx".into(), name: "WX Editor".into(), ..Default::default() });
+        assert_eq!(results(&st, "wx")[0].title, "WX Editor");
     }
     #[test]
     fn a_localised_app_can_be_found_by_its_registered_name() {

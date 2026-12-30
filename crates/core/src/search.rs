@@ -218,6 +218,55 @@ pub fn program_score(query: &str, target: &str) -> Option<i32> {
     (query.len() > 1 && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))).then_some(290)
 }
 
+fn syllable(c: char) -> Option<&'static str> {
+    static INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pinyin.bin"));
+    static SYLLABLES: &[&str] = include!(concat!(env!("OUT_DIR"), "/syllables.rs"));
+    let at = (c as usize).checked_sub(0x3400)? * 2;
+    let id = u16::from_le_bytes(INDEX.get(at..at + 2)?.try_into().ok()?);
+    (id != 0).then(|| SYLLABLES[id as usize])
+}
+
+/// A contiguous spelling or initials, starting on a syllable boundary. Keep
+/// Latin runs intact (AI录音笔), but allow starting at any Han character.
+/// No typo correction, single-letter guesses or matching inside a syllable.
+pub fn pinyin(query: &str) -> impl Fn(&str) -> Option<i32> {
+    let q: String = query.chars().filter(|c| !c.is_whitespace()).map(|c| c.to_ascii_lowercase()).collect();
+    let eligible = q.len() >= 2 && q.bytes().all(|b| b.is_ascii_alphanumeric()) && q.bytes().any(|b| b.is_ascii_alphabetic());
+    move |name| {
+        if !eligible || name.is_ascii() {
+            return None;
+        }
+        let mut full = String::with_capacity(name.len());
+        let mut initials = String::with_capacity(name.len());
+        let mut starts = Vec::new();
+        let mut prev = ' ';
+        for c in name.chars() {
+            if c.is_ascii_alphanumeric() {
+                full.push(c.to_ascii_lowercase());
+                initials.push(c.to_ascii_lowercase());
+            } else if let Some(s) = syllable(c) {
+                starts.push((full.len(), initials.len()));
+                let s = match (prev, c) {
+                    ('音', '乐' | '樂') => "yue",
+                    ('银' | '銀', '行') => "hang",
+                    _ => s,
+                };
+                full.push_str(s);
+                initials.push(s.as_bytes()[0] as char);
+            } else if c.is_alphanumeric() {
+                full.push(' ');
+                initials.push(' ');
+            }
+            prev = c;
+        }
+        let &(first, _) = starts.first()?;
+        let rank = |s: &str, base| s.starts_with(&q).then_some(base + if s == q { 30 } else { 0 });
+        // A match wholly in the Latin prefix already has a literal score.
+        let whole = (q.len() > first).then(|| rank(&full, 400).max(rank(&initials, 395))).flatten();
+        whole.or_else(|| starts.into_iter().find_map(|(f, i)| rank(&full[f..], 355).max(rank(&initials[i..], 350))))
+    }
+}
+
 /// Additional app matches only. Keep literal names and program names ahead of
 /// compact spellings, and leave commands, files and the window switcher alone.
 pub fn app_aliases(query: &str) -> impl Fn(&str, &str, &str) -> Option<i32> {
@@ -324,6 +373,29 @@ mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn chinese_readings_start_at_syllables_and_keep_latin_runs() {
+        for (name, queries) in [
+            ("微信", &["wx", "WeiXin", "wei xin"][..]),
+            ("哔哩哔哩", &["bl", "blbl", "bili", "bilibili"]),
+            ("AI 录音笔", &["lyb", "ailyb", "AI lu yin bi", "luyinbi"]),
+            ("网易云音乐", &["wyy", "wangyiyun", "wyyyY", "wangyiyunyinyue"]),
+            ("文件资源管理器", &["zyglq", "wjzyglq", "ziyuanguanliqi"]),
+            ("5e对战平台", &["5edzpt", "dzpt", "5eduizhanpingtai"]),
+            ("计算器", &["jsq", "jisuanqi"]),
+            ("设置", &["sz", "shezhi"]),
+            ("銀行", &["yh", "yinhang"]),
+        ] {
+            for &q in queries {
+                assert!(pinyin(q)(name).is_some(), "{q} → {name}");
+            }
+        }
+        for q in ["w", "ixin", "eix", "w-x", "wx.exe", "weixni", ""] {
+            assert_eq!(pinyin(q)("微信"), None, "{q}");
+        }
+        assert_eq!(pinyin("ai")("AI 录音笔"), None);
+        assert_eq!(pinyin("ai")("AI"), None);
     }
     #[test]
     fn settings_are_found_by_any_of_their_texts() {

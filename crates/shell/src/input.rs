@@ -1487,7 +1487,17 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
-            VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            VK_TAB => {
+                if searching && self.st.spotlight() && !menu && !ctrl && !shift && self.focus.is_none() && !win::held(VK_MENU) {
+                    let shown = self.front().and_then(|(n, slot)| self.screens[n].surface(slot)?.page.out.completion.as_deref());
+                    if crate::views::spotlight::complete(&mut self.st, shown) {
+                        self.key_used = true;
+                        self.dirty |= topic::EDIT;
+                        return self.edited(Field::Search);
+                    }
+                }
+                return self.step(if shift { -1 } else { 1 });
+            }
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),

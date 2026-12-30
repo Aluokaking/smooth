@@ -239,6 +239,8 @@ pub struct Out {
     /// Where the wheel turns the leaves of the calendar.
     pub leaves: Option<Rect>,
     pub caret: Option<Rect>,
+    /// The app title offered by the visible Spotlight hint.
+    pub completion: Option<String>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
