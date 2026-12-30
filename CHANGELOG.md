@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.1-liquid-glass.2
+
+### Liquid Glass & Spotlight
+
+- Find Chinese apps by pinyin or initials and press Tab to accept a visible Spotlight suggestion.
+- See clearer controls and glass edges on bright backgrounds. Static glass reuses unchanged desktop pixels.
+- Update from Aluokaking/smooth releases. ZIP-only releases open in the browser for manual installation.
+
 ## 0.7.1
 
 ### Fixed

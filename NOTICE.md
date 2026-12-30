@@ -37,6 +37,8 @@ This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
 - **Launching apps.** Removed inherited `ELECTRON_RUN_AS_NODE` at startup. Desktop pins keep
   their original shortcuts and working folders. A single-threaded COM worker runs shell launches
   and reports failures so pending animations stop.
+- **Updates.** Restricted update checks to Liquid Glass releases from Aluokaking/smooth. Validate
+  the tag, page, executable URL, size, SHA-256 and full fork version. ZIP packages open on GitHub.
 - **Tests.** Added regression tests for the new behavior and isolated the optional US International
   keyboard layout in the platform tests so single-language Windows installations can run them.
 
@@ -118,6 +120,8 @@ SOFTWARE.
 通过圆形按钮访问剪贴板、设置和电源菜单。此次修改还改进了应用图标、搜索去重、维护类快捷方式过滤和原生菜单。
 2026 年 12 月 30 日移植到 v0.7.1 时，保留了上游的搜索记忆、竖向任务栏、蓝牙和原版开始菜单等功能，
 接入了节电模式，并改进了 Electron 应用启动环境和快捷方式处理。聚焦搜索新增拼音、首字母匹配和 Tab 补全。
+
+更新器仅检查 Aluokaking/smooth 的液态玻璃版本，仅有 ZIP 包时打开对应的发布页。
 
 感谢 Smooth 的所有贡献者。特别感谢 [wynter-yaxley 和 Atrium Desktop 的贡献者](https://github.com/wynter-yaxley/atrium-desktop)。
 本分支的液态玻璃渲染器借鉴并改编了 Atrium Desktop 的光学折射与玻璃着色器技术。相关部分保留上方的 MIT 版权声明和许可全文。

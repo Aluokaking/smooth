@@ -40,7 +40,8 @@
   ```powershell
   cargo build --release
   ```
-- **Updater notice / 更新器提示**: The links inside the original Smooth README below and the built-in updater point to **upstream `fursonek/smooth`**. Installing an upstream update will overwrite this fork's Liquid Glass &amp; Spotlight features—turn off **Settings → About → Look for new versions**（设置 → 关于 → 检查新版本）if you want to stay on this fork.
+- **Updates / 更新器** — This build checks only [Aluokaking/smooth releases](https://github.com/Aluokaking/smooth/releases) for Liquid Glass tags. **Update now** verifies the matching executable’s size, SHA-256 and full fork version before replacing Smooth. ZIP-only releases open on GitHub for manual installation. Upstream links in the original documentation below do not change the update source.
+  <br>本版只检查 [Aluokaking/smooth 的发行版](https://github.com/Aluokaking/smooth/releases)，仅接受带有 Liquid Glass 版本标记的更新。「立即更新」会核对对应架构的程序大小、SHA-256 和完整分支版本号。若仅提供 ZIP 包，则打开本分支的 GitHub 发布页供手动安装。内置更新器不会用上游 `fursonek/smooth` 的版本覆盖本分支。
 
 ---
 

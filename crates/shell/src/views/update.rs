@@ -78,7 +78,7 @@ pub fn draw(ui: &mut Ui) {
         if h > 0.0 {
             ui.out.body = Some((a, h));
         }
-        if !u.busy() {
+        if !u.busy() && (!newer || r.program.is_some()) {
             let label = tr("All changes");
             let w = ui.p.measure(label, 13.0, 600) + 26.0;
             // The words, not the invisible button, line up with what is above.
@@ -111,8 +111,12 @@ pub fn draw(ui: &mut Ui) {
         ui.button(foot.cut_right(w), None, label, kind, act);
         foot.cut_right(6.0);
     };
-    if newer {
-        last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
+    if let Some(r) = u.newer() {
+        if r.program.is_none() {
+            last(tr("Open in the browser"), Kind::Primary, Act::Url(r.page.clone()));
+        } else {
+            last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
+        }
         last(tr("Not now"), Kind::Quiet, Act::Close);
     } else {
         last(tr("Close"), Kind::Normal, Act::Close);
