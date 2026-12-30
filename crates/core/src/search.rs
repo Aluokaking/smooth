@@ -260,6 +260,12 @@ pub fn pinyin(query: &str) -> impl Fn(&str) -> Option<i32> {
             prev = c;
         }
         let &(first, _) = starts.first()?;
+        // A doubled name is commonly shortened to one complete half (哔哩).
+        // Put that abbreviation above a secondary word in a longer title,
+        // keeping literal app prefixes and program names ahead of it.
+        if first == 0 && [full.as_str(), initials.as_str()].iter().any(|s| s.strip_prefix(&q) == Some(q.as_str())) {
+            return Some(645);
+        }
         let rank = |s: &str, base| s.starts_with(&q).then_some(base + if s == q { 30 } else { 0 });
         // A match wholly in the Latin prefix already has a literal score.
         let whole = (q.len() > first).then(|| rank(&full, 400).max(rank(&initials, 395))).flatten();

@@ -71,10 +71,24 @@ fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, scor
     Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
 }
 
-fn app_hit(st: &State, app: &App, score: i32) -> Hit {
+/// The AppsFolder display language can differ from the shell's language.
+/// Keep the original launch ID, icon and actions even for translated queries.
+fn chinese_name(id: &str) -> Option<&'static str> {
+    if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+        Some("文件资源管理器")
+    } else if id.eq_ignore_ascii_case("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App") {
+        Some("计算器")
+    } else if id.eq_ignore_ascii_case("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel") {
+        Some("设置")
+    } else {
+        None
+    }
+}
+
+fn app_hit(st: &State, app: &App, title: &str, score: i32) -> Hit {
     let id = app.id.as_str();
     let game = id.starts_with("steam:");
-    let mut h = hit(&app.name, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
+    let mut h = hit(title, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
     h.more = app_actions(st, id, Some(app)).concat();
     h
 }
@@ -207,28 +221,32 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let mut matches = Vec::new();
     let mut pinyin_app = false;
     for a in &st.apps {
+        let alias = chinese_name(&a.id).filter(|&name| name != a.name);
+        let translated = alias.and_then(|name| pinyin(name).max(search::score_exact(q, name)));
         let phonetic = pinyin(&a.name);
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)).max(aliases(&a.name, &a.target, &a.id)).max(phonetic) {
+        let literal = score(&a.name).max(search::program_score(q, &a.target)).max(aliases(&a.name, &a.target, &a.id));
+        let title = if translated > literal.max(phonetic) { alias.unwrap_or(&a.name) } else { &a.name };
+        if let Some(s) = literal.max(phonetic).max(translated) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             if !auxiliary(&a.name, &a.target) || a.name.eq_ignore_ascii_case(q) {
                 pinyin_app |= phonetic.is_some();
-                matches.push((a, s + known + habit(&a.id)));
+                matches.push((a, title, s + known + habit(&a.id)));
             }
         }
     }
     // Prefer the stable, registered AppsFolder ID to a versioned path alias.
-    matches.sort_by_key(|(a, rank)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.name.len(), a.id.len()));
+    matches.sort_by_key(|(a, _, rank)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.name.len(), a.id.len()));
     let (mut names, mut targets) = (HashSet::new(), HashSet::new());
-    for (a, rank) in matches {
-        let name = a.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    for (a, title, rank) in matches {
+        let name = title.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         let target = if a.shared { "" } else { &a.target }.trim().trim_matches('"').replace('/', "\\").to_lowercase();
         if names.contains(&name) || !target.is_empty() && targets.contains(&target) {
             continue;
         }
         names.insert(name);
         targets.insert(target);
-        v.push(app_hit(st, a, rank));
+        v.push(app_hit(st, a, title, rank));
     }
     recent(st, q, &mut v);
     let commands: [(&'static str, char, Act); 18] = [
@@ -397,7 +415,7 @@ mod tests {
     fn a_hit_uses_the_matched_app_for_its_name_and_actions() {
         let st = state();
         let app = App { id: "notes".into(), name: "Notes".into(), target: r"C:\Notes\notes.exe".into(), remove: Remove::Entry(Default::default()), ..Default::default() };
-        let h = app_hit(&st, &app, 100);
+        let h = app_hit(&st, &app, &app.name, 100);
         assert_eq!(h.title, app.name);
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::Reveal(path) if path == &app.target)));
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::Open(What::Menu(Menu::Uninstall(id))) if id == &app.id)));
@@ -505,6 +523,26 @@ mod tests {
         assert_eq!(results(&st, "wx")[0].title, "维修");
         st.apps.push(App { id: "wx".into(), name: "WX Editor".into(), ..Default::default() });
         assert_eq!(results(&st, "wx")[0].title, "WX Editor");
+    }
+    #[test]
+    fn windows_english_display_names_still_answer_to_chinese_queries() {
+        let mut st = state();
+        st.apps = [
+            ("File Explorer", smooth_core::tasks::EXPLORER),
+            ("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            ("雷神加速器", "accelerator"),
+            ("NARAKA: BLADEPOINT", "steam:1"),
+            ("哔哩哔哩", "BiliBiliPC"),
+        ]
+        .into_iter()
+        .map(|(name, id)| App { name: name.into(), id: id.into(), ..Default::default() })
+        .collect();
+        for (q, title, i) in [("zyglq", "文件资源管理器", 0), ("wjzyglq", "文件资源管理器", 0), ("jsq", "计算器", 1), ("bl", "哔哩哔哩", 4), ("calc", "Calculator", 1)] {
+            let h = &results(&st, q)[0];
+            assert_eq!(h.title, title, "{q}");
+            assert_eq!(habit(h), Some(st.apps[i].id.as_str()));
+            assert_eq!(results(&st, title)[0].title, title);
+        }
     }
     #[test]
     fn a_localised_app_can_be_found_by_its_registered_name() {
