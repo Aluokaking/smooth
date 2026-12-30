@@ -151,6 +151,18 @@ pub struct Glass {
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
+/// Only the last desktop delta is available. If a hidden lens missed frames
+/// it must redraw once, even if this particular delta missed its bounds.
+fn needs_pass(previous: u64, current: u64, same_lens: bool, dirty: impl FnOnce() -> bool) -> bool {
+    if current == 0 {
+        return false;
+    }
+    if !same_lens || previous == 0 {
+        return true;
+    }
+    previous != current && (previous.wrapping_add(1) != current || dirty())
+}
+
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
@@ -263,8 +275,12 @@ impl Glass {
                 }
             }
             if let Some((_, cur)) = slot.as_mut() {
+                if cur.params != ls.params || cur.monitor != ls.monitor || cur.scale != ls.scale {
+                    self.last_render.set((0, [0; 5], 0));
+                }
                 *cur = ls.clone();
             } else {
+                self.last_render.set((0, [0; 5], 0));
                 let sh = self.shape(Instant::now());
                 let (w, h) = ((sh.rect.w.round() as u32).max(4), (sh.rect.h.round() as u32).max(4));
                 if let Ok(lens) = GpuLens::new(c, ls.gpu.clone(), w, h) {
@@ -275,7 +291,6 @@ impl Glass {
                     *slot = Some((lens, ls.clone()));
                 }
             }
-            self.last_render.set((0, [0; 5], 0));
         } else if self.liquid.borrow().is_some() {
             self.clear_liquid();
         }
@@ -372,20 +387,13 @@ impl Glass {
             return;
         };
         let seq = gpu_ref.frame_seq(ls.monitor.id);
-        if seq == 0 {
-            return;
-        }
         let key = [shape.rect.x.round() as i32, shape.rect.y.round() as i32, shape.rect.w.round() as i32, shape.rect.h.round() as i32, shape.radius.round() as i32];
         let (prev, prev_key, style) = self.last_render.get();
-        if prev_key == key && style == ls.style_gen {
-            if prev == seq {
-                return;
-            }
-            // Only the latest delta is available. Redraw if we missed any frames.
-            if prev != 0 && prev.wrapping_add(1) == seq && !gpu_ref.intersects_dirty(ls.monitor.id, shape.liquid_bounds()) {
+        if !needs_pass(prev, seq, prev_key == key && style == ls.style_gen, || gpu_ref.intersects_dirty(ls.monitor.id, shape.liquid_bounds())) {
+            if prev != seq {
                 self.last_render.set((seq, key, style));
-                return;
             }
+            return;
         }
         drop(gpu_ref);
         let overlay = (ls.monitor.w as f32, ls.monitor.h as f32);
@@ -720,4 +728,20 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_frames_skip_the_shader_but_motion_and_missed_deltas_do_not() {
+        assert!(!needs_pass(0, 0, false, || unreachable!()));
+        assert!(needs_pass(0, 1, true, || unreachable!()));
+        assert!(!needs_pass(3, 3, true, || unreachable!()));
+        assert!(needs_pass(3, 3, false, || unreachable!()));
+        assert!(!needs_pass(3, 4, true, || false));
+        assert!(needs_pass(3, 4, true, || true));
+        assert!(needs_pass(3, 5, true, || false));
+    }
 }

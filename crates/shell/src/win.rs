@@ -764,6 +764,19 @@ pub fn cancel_ime(h: isize) {
     }
 }
 
+/// Target cadence for animated lenses, sampled once per display setup.
+pub fn frame_interval(display: &str) -> std::time::Duration {
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    let hz = unsafe {
+        if EnumDisplaySettingsW(&HSTRING::from(display), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() {
+            mode.dmDisplayFrequency
+        } else {
+            60
+        }
+    };
+    std::time::Duration::from_secs_f64(1.0 / hz.clamp(60, 160) as f64)
+}
+
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }

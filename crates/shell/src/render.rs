@@ -831,6 +831,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         if let Some((r, h)) = out.body {
             p.clip(r);
             p.inner(rect(r.x, r.y - scroll.min(h - r.h).max(0.0), r.w, h), |p| {
+                // As in the live compositor, the selection sits behind icons and text.
+                if st.spot_lens(w) {
+                    if let Some((row, radius)) = views::spotlight::selected_row(st, r.w) {
+                        p.fill(row, radius, views::spotlight::selection(st));
+                    }
+                }
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 if let Some(d) = st.pin_drag.as_ref().filter(|d| d.folder.is_some() == matches!(w, What::StartFolder(_))) {
@@ -843,12 +849,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                     }
                 }
                 let o = ui.done();
-                if let Some((r, q)) = o.ring {
-                    if st.spot_lens(w) {
-                        p.fill(r, q, st.pal.raised);
-                    } else {
-                        p.stroke(r, q, 2.0, st.pal.accent);
-                    }
+                if let Some((r, q)) = o.ring.filter(|_| !st.spot_lens(w)) {
+                    p.stroke(r, q, 2.0, st.pal.accent);
                 }
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);

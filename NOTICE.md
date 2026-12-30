@@ -21,6 +21,8 @@ This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
   Desktop Duplication. Softened the rim and limited chromatic dispersion near high-contrast edges
   to keep text legible. The renderer processes desktop frames locally and falls back to the wallpaper
   when live capture is unavailable. Power saving suspends duplication and uses static glass.
+  Improved light-mode contrast over paper, kept monochrome edges neutral and skipped redundant
+  work on cursor-only frames and desktop changes outside the individual glass regions.
 - **Spotlight.** Pressing <kbd>Win</kbd> opens a macOS Tahoe–style search pill centred horizontally
   at 40% of the work area height, adjusted to fit shorter screens. Circular buttons open the clipboard,
   settings and a power menu. The power button only opens the menu, which disables sleep or hibernation

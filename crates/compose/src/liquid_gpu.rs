@@ -147,11 +147,16 @@ float3 blurredLod(float2 screenPx, float lod) {
     return c;
 }
 
+float chroma(float3 c) {
+    return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
 float3 refractedDetail(float2 pos, float2 normal, float bend, float lod) {
     float3 detail = bg(pos, lod);
     // Keep dispersion subpixel even at high DPI. Fade it out on steep
     // transitions (e.g. white glyphs) without desaturating the backdrop.
-    float split = min(bend * Dispersion, 0.5);
+    // Neutral strokes need no channel separation in either contrast polarity.
+    float split = min(bend * Dispersion, 0.5) * smoothstep(0.025, 0.16, chroma(detail));
     if (split > 0.0) {
         float2 delta = normal * split;
         float2 fringe = float2(bg(pos - delta, lod).r, bg(pos + delta, lod).b) - detail.rb;
@@ -177,6 +182,7 @@ float4 main(VSOut i) : SV_Target {
     // 4x Rotated-Grid Supersampling (RGSS) for smooth, angle-invariant silhouette AA and optical rim.
     float cov = 1.0;
     float rimLine = 0.0;
+    float outline = 0.0;
     if (d > -4.0) {
         const float2 RGSS[4] = {
             float2(-0.125, -0.375),
@@ -191,6 +197,7 @@ float4 main(VSOut i) : SV_Target {
             float ck = smoothstep(0.60, -0.60, dk);
             covSum += ck;
             float depthK = max(-dk, 0.0);
+            outline += ck * (1.0 - smoothstep(0.12, 1.32, depthK));
             float outerSoft = smoothstep(0.0, 0.90, depthK);
             float innerFade = 1.0 - smoothstep(0.90, 2.85, depthK);
             float edgeTouch = 1.0 - smoothstep(0.0, 1.65, depthK);
@@ -200,7 +207,8 @@ float4 main(VSOut i) : SV_Target {
         if (cov <= 0.001) {
             return float4(0.0, 0.0, 0.0, 0.0);
         }
-        rimLine = (rimSum * 0.25) / cov;
+        rimLine = rimSum / covSum;
+        outline /= covSum;
     }
 
     // SDF surface normal via central differences
@@ -233,25 +241,42 @@ float4 main(VSOut i) : SV_Target {
     float centerMix = lerp(BlurMix, max(BlurMix, 0.96), panelFactor);
     float rimMix = lerp(0.48, 0.82, BlurMix);
     float effBlurMix = lerp(rimMix, centerMix, rimToCenter);
-    float3 col = lerp(detail, blurredLod(samplePx, effLod), effBlurMix);
+    float3 diffuse = blurredLod(samplePx, effLod);
+    if (Dark < 0.5) {
+        // Soften fine ink under the controls without losing the colour of
+        // broader shapes. Both samples are already needed for the bevel.
+        float paper = smoothstep(0.49, 0.86, dot(diffuse, float3(0.2126, 0.7152, 0.0722)));
+        float ink = (1.0 - smoothstep(0.035, 0.18, chroma(diffuse))) * paper;
+        effBlurMix = lerp(effBlurMix, max(effBlurMix, 0.88), ink * smoothstep(0.02, 0.65, rimToCenter));
+    }
+    float3 col = lerp(detail, diffuse, effBlurMix);
 
     // Vibrancy boost (macOS / Atrium feel) before tint
     float luma = dot(col, float3(0.2126, 0.7152, 0.0722));
-    col = lerp(luma.xxx, col, 1.0 + 0.24 * Highlight) * (1.0 + 0.04 * Highlight);
+    float lift = Dark > 0.5 ? 0.04 : 0.012;
+    col = lerp(luma.xxx, col, 1.0 + 0.24 * Highlight) * (1.0 + lift * Highlight);
 
     // Adaptive glass tint (slightly deeper inside large reading panels for clean text contrast)
     float effTint = saturate(Tint.a + panelFactor * (Dark > 0.5 ? 0.24 : 0.16) * rimToCenter);
-    col = lerp(col, Tint.rgb, effTint);
+    float3 tint = Tint.rgb;
+    if (Dark < 0.5) {
+        // Keep paper and ink neutral. Let coloured backdrops retain the cool
+        // glass tint, with a light floor under dark labels over deep colours.
+        float white = dot(tint, float3(0.2126, 0.7152, 0.0722));
+        tint = lerp(white.xxx, tint, smoothstep(0.005, 0.09, chroma(col)));
+        effTint = max(effTint, 0.67 * (1.0 - smoothstep(0.0, 0.72, luma)) * rimToCenter);
+    }
+    col = lerp(col, tint, effTint);
 
     // Directional Fresnel specular rim, soft inner glow, and subtle top sheen
     float lit = saturate(dot(n, LightDir));
     float back = saturate(dot(n, -LightDir));
     float glow = saturate(1.0 - depth / max(effEdge * 1.6, 1.0));
     col += Highlight * rimLine * (0.18 + 0.72 * lit + 0.28 * back);
-    col += Highlight * glow * glow * lit * 0.16;
+    col += Highlight * glow * glow * lit * (Dark > 0.5 ? 0.16 : 0.085);
 
     float sheen = saturate(1.0 - localPx.y / max(RectSize.y, 1.0));
-    col += Highlight * (Dark > 0.5 ? 0.045 : 0.06) * sheen * sheen;
+    col += Highlight * (Dark > 0.5 ? 0.045 : 0.025) * sheen * sheen;
 
     // Subtle bevel shade on dark/translucent glass
     float band = smoothstep(0.0, effEdge * 0.5, depth) * (1.0 - smoothstep(effEdge * 0.5, effEdge * 1.3, depth));
@@ -259,6 +284,11 @@ float4 main(VSOut i) : SV_Target {
     float shadeWeight = 0.03 * (1.0 - smoothstep(0.50, 0.88, colLuma)) * (1.0 - 0.75 * Tint.a);
     col *= 1.0 - shadeWeight * band * (1.0 - lit);
 
+    // A narrow contact line outside the white reflection survives even
+    // against pure white, where an additive highlight alone disappears.
+    if (Dark < 0.5) {
+        col = saturate(col) * (1.0 - outline * (0.145 + 0.045 * back) - band * 0.026);
+    }
     return float4(saturate(col) * cov, cov);
 }
 "#;
@@ -322,10 +352,10 @@ impl LiquidParams {
         self.edge = 16.0;
         self.refraction *= 0.65;
         self.dispersion *= 0.42;
-        self.blur_mix = self.blur_mix.max(0.91);
-        self.blur_lod = self.blur_lod.max(3.5);
+        self.blur_mix = self.blur_mix.max(if self.dark { 0.91 } else { 0.975 });
+        self.blur_lod = self.blur_lod.max(if self.dark { 3.5 } else { 4.0 });
         self.tint_mix = 0.32 + self.tint_mix * 0.56;
-        self.highlight *= 0.72;
+        self.highlight *= if self.dark { 0.72 } else { 0.83 };
         self
     }
 
@@ -450,6 +480,34 @@ fn newly_visible(next: Bounds, prev: Bounds) -> impl Iterator<Item = Bounds> {
     candidates.into_iter().filter(|r| r[0] < r[2] && r[1] < r[3])
 }
 
+// A successful acquire may only carry cursor position or shape. Its resource
+// still has to be released, but contains no new desktop pixels.
+fn desktop_changed(info: &DXGI_OUTDUPL_FRAME_INFO) -> bool {
+    info.AccumulatedFrames != 0 && info.LastPresentTime != 0
+}
+
+/// Preserve the gaps between independent lenses. A video between Spotlight
+/// and the bar should not regenerate the monitor's mip chain on every frame.
+fn visible_updates(dirty: &mut Vec<Bounds>, watch: &[Bounds], previous: &[Bounds], full: Bounds) {
+    dirty.retain_mut(|r| {
+        let mut hits = watch.iter().filter_map(|&w| intersection(*r, w));
+        let Some(first) = hits.next() else { return false };
+        *r = hits.fold(first, |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+        true
+    });
+    if watch == previous || dirty == &[full] {
+        return;
+    }
+    // Newly exposed pixels may have changed while outside the old footprint.
+    for next in watch.iter().filter_map(|&w| intersection(w, full)) {
+        let overlap = previous.iter().filter_map(|&r| intersection(next, r)).max_by_key(|r| (r[2] - r[0]) * (r[3] - r[1]));
+        match overlap {
+            Some(prev) => dirty.extend(newly_visible(next, prev)),
+            None => dirty.push(next),
+        }
+    }
+}
+
 #[derive(Default)]
 struct FrameMetadata {
     moves: Vec<DXGI_OUTDUPL_MOVE_RECT>,
@@ -505,7 +563,7 @@ struct MonitorBackdrop {
     frame_seq: u64,
     last_dirty: Vec<Bounds>,
     pending: Vec<Bounds>,
-    last_watch: Option<Bounds>,
+    last_watch: Vec<Bounds>,
     meta: FrameMetadata,
 }
 
@@ -551,7 +609,7 @@ impl LiquidGpu {
         if let Some(m) = self.monitors.get_mut(&id) {
             m.dupl = None;
             m.has_live = false;
-            m.last_watch = None;
+            m.last_watch.clear();
         }
     }
 
@@ -649,32 +707,33 @@ impl LiquidGpu {
 
     /// Poll DXGI Desktop Duplication for `mon` (non-blocking) and fall back to `wall` when
     /// live capture is unavailable. Returns the current backdrop sequence number.
-    pub fn poll_monitor(&mut self, mon: MonitorRect, wall: Option<&Rc<Bitmap>>, now: Instant, watch: Option<Bounds>) -> Result<(u64, bool)> {
+    pub fn poll_monitor(&mut self, mon: MonitorRect, wall: Option<&Rc<Bitmap>>, now: Instant, watch: &[Bounds]) -> Result<(u64, bool)> {
         let want_w = (mon.w.max(4)) as u32;
         let want_h = (mon.h.max(4)) as u32;
 
-        // A fallback picture is smaller than the desktop. Keep it through the retry interval.
-        let needs_alloc = self.monitors.get(&mon.id).is_none_or(|m| (m.w != want_w || m.h != want_h) && m.next_retry.is_none_or(|t| now >= t));
-        if needs_alloc {
+        if watch.is_empty() {
+            self.pause_monitor(mon.id);
+            return Ok((self.frame_seq(mon.id), false));
+        }
+        // Keep a smaller wallpaper texture across retries and timeouts. Resize
+        // only when live pixels actually arrive, preserving the sequence number.
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.monitors.entry(mon.id) {
             let (tex, srv) = make_mip_texture(&self.device, want_w, want_h)?;
-            self.monitors.insert(
-                mon.id,
-                MonitorBackdrop {
-                    w: want_w,
-                    h: want_h,
-                    tex,
-                    srv,
-                    dupl: None,
-                    next_retry: None,
-                    has_live: false,
-                    last_wall: None,
-                    frame_seq: 0,
-                    last_dirty: Vec::new(),
-                    pending: Vec::new(),
-                    last_watch: None,
-                    meta: FrameMetadata::default(),
-                },
-            );
+            slot.insert(MonitorBackdrop {
+                w: want_w,
+                h: want_h,
+                tex,
+                srv,
+                dupl: None,
+                next_retry: None,
+                has_live: false,
+                last_wall: None,
+                frame_seq: 0,
+                last_dirty: Vec::new(),
+                pending: Vec::new(),
+                last_watch: Vec::new(),
+                meta: FrameMetadata::default(),
+            });
         }
 
         // Try creating duplication if missing and retry cooldown elapsed.
@@ -689,7 +748,7 @@ impl LiquidGpu {
                 entry.dupl = created;
                 entry.next_retry = None;
                 entry.has_live = false;
-                entry.last_watch = None;
+                entry.last_watch.clear();
             } else {
                 entry.next_retry = Some(now + Duration::from_secs(2));
             }
@@ -703,34 +762,31 @@ impl LiquidGpu {
                 let mut resource: Option<IDXGIResource> = None;
                 match dupl.AcquireNextFrame(0, &mut info, &mut resource) {
                     Ok(()) => {
-                        if info.LastPresentTime == 0 && entry.has_live {
-                            // Cursor-only frame: skip copy and mip regeneration.
-                        } else if let Some(res) = resource {
+                        if let Some(res) = resource.filter(|_| desktop_changed(&info)) {
                             if let Ok(src_tex) = res.cast::<ID3D11Texture2D>() {
+                                if (entry.w, entry.h) != (want_w, want_h) {
+                                    let resized = make_mip_texture(&self.device, want_w, want_h).inspect_err(|_| {
+                                        let _ = dupl.ReleaseFrame();
+                                    })?;
+                                    (entry.tex, entry.srv) = resized;
+                                    (entry.w, entry.h) = (want_w, want_h);
+                                    entry.has_live = false;
+                                }
                                 let mut sdesc = D3D11_TEXTURE2D_DESC::default();
                                 src_tex.GetDesc(&mut sdesc);
                                 let cw = sdesc.Width.min(entry.w);
                                 let ch = sdesc.Height.min(entry.h);
                                 if cw > 0 && ch > 0 {
                                     let full = [0, 0, cw as i32, ch as i32];
-                                    let clipped_watch = watch.and_then(|w| intersection(w, full));
                                     let copy_full = !entry.has_live || !entry.meta.collect(dupl, &info, full, &mut entry.pending);
                                     if copy_full {
                                         entry.pending.clear();
                                         entry.pending.push(full);
-                                    } else if let Some(wrect) = clipped_watch {
-                                        if let Some(prev) = entry.last_watch {
-                                            entry.pending.extend(newly_visible(wrect, prev));
-                                        }
-                                        entry.pending.retain_mut(|r| {
-                                            if let Some(hit) = intersection(*r, wrect) {
-                                                *r = hit;
-                                                true
-                                            } else {
-                                                false
-                                            }
-                                        });
+                                    } else {
+                                        visible_updates(&mut entry.pending, watch, &entry.last_watch, full);
                                     }
+                                    entry.last_watch.clear();
+                                    entry.last_watch.extend_from_slice(watch);
                                     if !entry.pending.is_empty() {
                                         for &[l, t, r, b] in &entry.pending {
                                             let region = D3D11_BOX { left: l as u32, top: t as u32, front: 0, right: r as u32, bottom: b as u32, back: 1 };
@@ -743,7 +799,6 @@ impl LiquidGpu {
                                         }
                                         entry.has_live = true;
                                         entry.last_wall = None;
-                                        entry.last_watch = clipped_watch;
                                         entry.frame_seq = entry.frame_seq.wrapping_add(1).max(1);
                                     }
                                 }
@@ -765,7 +820,7 @@ impl LiquidGpu {
         if drop_dupl {
             entry.dupl = None;
             entry.has_live = false;
-            entry.last_watch = None;
+            entry.last_watch.clear();
             entry.next_retry = Some(now + Duration::from_millis(1500));
         }
 
@@ -961,6 +1016,33 @@ mod tests {
         assert_eq!(intersection([5, 15, 30, 60], bounds), Some([10, 15, 30, 40]));
         assert_eq!(newly_visible(bounds, bounds).count(), 0);
         assert_eq!(newly_visible(bounds, [0, 10, 35, 40]).collect::<Vec<_>>(), [[35, 10, 40, 40]]);
+    }
+
+    #[test]
+    fn cursor_updates_and_zero_accumulated_frames_leave_the_texture_alone() {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO { LastMouseUpdateTime: 42, ..Default::default() };
+        assert!(!desktop_changed(&info));
+        info.LastPresentTime = 3;
+        assert!(!desktop_changed(&info));
+        info.AccumulatedFrames = 2;
+        assert!(desktop_changed(&info));
+        info.LastPresentTime = 0;
+        assert!(!desktop_changed(&info));
+    }
+
+    #[test]
+    fn unchanged_lenses_ignore_motion_in_the_gap_but_refresh_exposed_pixels() {
+        let full = [0, 0, 100, 100];
+        let watch = [[10, 10, 40, 40], [0, 80, 100, 100]];
+        let mut dirty = vec![[0, 52, 100, 74]];
+        visible_updates(&mut dirty, &watch, &watch, full);
+        assert!(dirty.is_empty());
+        let moved = [[8, 10, 40, 40], watch[1]];
+        visible_updates(&mut dirty, &moved, &watch, full);
+        assert_eq!(dirty, [[8, 10, 10, 40]]);
+        dirty = vec![[5, 70, 50, 90]];
+        visible_updates(&mut dirty, &watch, &moved, full);
+        assert_eq!(dirty, [[5, 80, 50, 90]]);
     }
 
     #[test]

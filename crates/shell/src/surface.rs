@@ -224,7 +224,7 @@ impl Body {
                 if self.ring.is_none() {
                     let area = (self.area.w * k, self.total * k);
                     let f = if cx.st.spot_lens(w) {
-                        let f = Frame::new(cx.gfx, area, 0.0, cx.st.pal.raised)?;
+                        let f = Frame::new(cx.gfx, area, 0.0, views::spotlight::selection(cx.st))?;
                         kids.InsertAtBottom(&f.visual)?;
                         f
                     } else {

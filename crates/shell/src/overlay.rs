@@ -254,6 +254,9 @@ pub struct Overlay {
     wall: Option<Layer>,
     wall_fallback: Option<Rc<Bitmap>>,
     last_capture: Option<Instant>,
+    capture_regions: Vec<[i32; 4]>,
+    capture_interval: Duration,
+    active_until: Option<Instant>,
     liquid_generation: u64,
     lens: Lens,
     thumbs: Thumbs,
@@ -351,6 +354,9 @@ impl Overlay {
             wall: None,
             wall_fallback: None,
             last_capture: None,
+            capture_regions: Vec::new(),
+            capture_interval: win::frame_interval(&m.name),
+            active_until: None,
             liquid_generation: 0,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -402,7 +408,7 @@ impl Overlay {
         use smooth_core::config::Glass as Mode;
         let factor = match (st.cfg.look.glass, st.pal.dark) {
             (Mode::Liquid, true) => 0.22,
-            (Mode::Liquid, false) => 0.16,
+            (Mode::Liquid, false) => 0.21,
             (Mode::Frosted, true) => 0.36,
             (Mode::Frosted, false) => 0.24,
             (_, true) => 1.0,
@@ -454,7 +460,13 @@ impl Overlay {
         let look = &st.cfg.look;
         let gpu = (!solid && !st.saving() && look.glass.liquid()).then(LiquidGpu::shared).and_then(Result::ok);
         win::exclude_from_capture(self.show, gpu.is_some());
+        if let Backdrop::Liquid(old) = &self.style.backdrop {
+            if gpu.as_ref().is_none_or(|new| !Rc::ptr_eq(new, &old.gpu)) {
+                old.gpu.borrow_mut().pause_monitor(self.m.id);
+            }
+        }
         self.last_capture = None;
+        self.active_until = None;
         self.wall_fallback = wall.filter(|_| gpu.is_some()).cloned();
         let backdrop = match (gpu, wall) {
             _ if solid => Backdrop::Solid,
@@ -1550,26 +1562,42 @@ impl Overlay {
     /// The overlay owns the single capture deadline for all pieces on this monitor.
     fn liquid_tick(&mut self, now: Instant, awake: bool) -> Option<Instant> {
         let Backdrop::Liquid(ls) = &self.style.backdrop else { return None };
-        let watch =
-            if awake && self.side != Side::Gone { self.lenses().map(|g| g.shape(now).liquid_bounds()).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) } else { None };
-        let Some(watch) = watch else {
+        if !awake || self.side == Side::Gone || self.lenses().next().is_none() {
             if self.last_capture.take().is_some() {
                 ls.gpu.borrow_mut().pause_monitor(self.m.id);
+                self.active_until = None;
             }
             return None;
-        };
+        }
         let moving = self.lenses().any(|g| !g.settled(now));
-        let step = Duration::from_millis(if moving { 16 } else { 40 });
-        if self.last_capture.is_none_or(|t| now.duration_since(t) >= step) {
+        // Use the display cadence during motion, including activity *behind*
+        // stationary panels. A quiet desktop only needs nonblocking probes.
+        let interval = |until: Option<Instant>| {
+            if moving || until.is_some_and(|t| now < t) {
+                self.capture_interval
+            } else {
+                Duration::from_millis(40)
+            }
+        };
+        if self.last_capture.is_none_or(|t| now.duration_since(t) >= interval(self.active_until)) {
             if let Ok(gpu) = LiquidGpu::shared() {
-                let _ = gpu.borrow_mut().poll_monitor(ls.monitor, self.wall_fallback.as_ref(), now, Some(watch));
+                let mut regions = std::mem::take(&mut self.capture_regions);
+                regions.clear();
+                regions.extend(self.lenses().map(|g| g.shape(now).liquid_bounds()));
+                let mut gpu = gpu.borrow_mut();
+                let before = gpu.frame_seq(self.m.id);
+                let frame = gpu.poll_monitor(ls.monitor, self.wall_fallback.as_ref(), now, &regions);
+                if frame.is_ok_and(|(seq, live)| live && seq != before) {
+                    self.active_until = Some(now + Duration::from_millis(100));
+                }
+                self.capture_regions = regions;
             }
             self.last_capture = Some(now);
         }
         for glass in self.lenses() {
             glass.render_liquid(now);
         }
-        self.last_capture.map(|t| t + step)
+        self.last_capture.map(|t| t + interval(self.active_until))
     }
 
     /// Finish what was scheduled. Returns when to look again.

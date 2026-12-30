@@ -503,19 +503,21 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     let row = if *m == Menu::SpotPower { (a.h - GAP) / 5.0 } else { row_height(ui.ctx, &items[..n]) };
     while !items.is_empty() {
         let rest = items.split_off(n.min(items.len()));
-        rows(ui, a.cut_left(w), std::mem::replace(&mut items, rest), row);
+        rows(ui, a.cut_left(w), std::mem::replace(&mut items, rest), row, *m == Menu::SpotPower);
     }
 }
 /// The rows of a menu that scrolls.
 pub fn body(ui: &mut Ui, m: &Menu) {
-    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
+    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW, false);
 }
-fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
+fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, power: bool) {
     let c = ui.c;
+    let light = power && !c.dark && c.edge.is_none();
+    let disabled = if light { c.text.alpha(0.66) } else { c.faint };
     for i in items {
         let r = a.cut_top(tall(&i, row));
         let Some(i) = i else {
-            ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
+            ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, if light { c.text.alpha(0.24) } else { c.line });
             continue;
         };
         if i.glyph == NOTE {
@@ -528,15 +530,15 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
         }
         if i.disabled || matches!(i.act, Act::None) && matches!(i.glyph, g::MOON | g::HIBERNATE) {
             let mut q = r.inset(11.0, 0.0);
-            ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, c.faint);
+            ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, disabled);
             q.cut_left(12.0);
             if matches!(i.glyph, g::MOON | g::HIBERNATE) {
                 let hint = tr("Not available");
                 let width = (ui.p.measure(hint, 11.5, 400) + 2.0).min(q.w * 0.55);
-                ui.right(hint, q.cut_right(width), 11.5, 400, c.faint);
+                ui.right(hint, q.cut_right(width), 11.5, 400, disabled);
                 q.cut_right(4.0);
             }
-            ui.text(&i.label, q, 13.0, 400, c.faint);
+            ui.text(&i.label, q, 13.0, 400, disabled);
             continue;
         }
         let nested = matches!(i.act, Act::NativeMenuEnter(_));
@@ -548,7 +550,18 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {
-            ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
+            ui.p.icon(
+                i.glyph,
+                place,
+                14.0,
+                if i.bad {
+                    c.bad
+                } else if light {
+                    c.text.alpha(0.86)
+                } else {
+                    c.dim
+                },
+            );
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);

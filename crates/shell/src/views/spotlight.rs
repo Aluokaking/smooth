@@ -6,6 +6,7 @@
 //! shortcuts have separate lenses so the gaps remain transparent and click-through.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -57,7 +58,7 @@ pub fn button(b: SpotButton) -> (char, &'static str, Act) {
 pub fn draw_button(ui: &mut Ui, b: SpotButton) {
     let (glyph, label, act) = button(b);
     let r = ui.p.area();
-    ui.p.icon(glyph, r, 22.0, ui.c.text.alpha(0.82));
+    ui.p.icon(glyph, r, 22.0, ui.c.text.alpha(if ui.c.dark { 0.82 } else { 0.94 }));
     ui.spot(r, label, HEIGHT * 0.5, act).tip = Some(label.into());
 }
 
@@ -103,7 +104,7 @@ pub fn draw(ui: &mut Ui) {
     let s = ui.spot(row, placeholder, HEIGHT * 0.5, Act::Field(Field::Search));
     s.role = Role::Field;
     s.glow = None;
-    ui.p.icon(g::SEARCH, field.cut_left(23.0), 21.0, c.text.alpha(0.75));
+    ui.p.icon(g::SEARCH, field.cut_left(23.0), 21.0, c.text.alpha(if c.dark { 0.75 } else { 0.90 }));
     field.cut_left(13.0);
     let expanded = searching(st);
     let top = st.results.first().filter(|_| expanded);
@@ -116,7 +117,7 @@ pub fn draw(ui: &mut Ui) {
     ui.edit(field, Field::Search, "", FONT);
     let editor = st.drafts.get(&Field::Search);
     if editor.is_none_or(|t| t.is_empty() && !t.composing()) {
-        ui.text(placeholder, field, FONT, 500, c.text.alpha(0.69));
+        ui.text(placeholder, field, FONT, 500, c.text.alpha(if c.dark { 0.69 } else { 0.79 }));
         // Reserve a caret position for the IME even before there is typed text.
         if let Some(caret) = &mut ui.out.caret {
             caret.x -= 4.0;
@@ -132,16 +133,16 @@ pub fn draw(ui: &mut Ui) {
             Some(s) => format!("{}   Tab", s.trim_start()),
             None => format!("→ {title}   Tab"),
         };
-        let offset = ui.p.measure(query, FONT, 400) + 5.0;
-        let width = ui.p.measure(&hint, FONT, 400) + 9.0;
+        let offset = ui.p.measure(query, FONT, 400) + 8.0;
+        let width = ui.p.measure(&hint, 16.0, 500) + 16.0;
         if width + offset <= field.w {
             let tag = rect(field.x + offset, field.cy() - 15.0, width, 30.0);
-            ui.p.fill(tag, 7.0, c.track);
-            ui.text(&hint, tag.inset(3.0, 0.0), FONT, 400, c.dim);
+            ui.p.fill(tag, 9.0, c.track);
+            ui.text(&hint, tag.inset(7.0, 0.0), 16.0, 500, c.text.alpha(0.78));
             ui.out.completion = Some(title.into());
         }
     }
-    ui.p.fill(rect(18.0, a.y, a.w - 36.0, 1.0), 0.5, c.text.alpha(0.15));
+    ui.p.fill(rect(18.0, a.y, a.w - 36.0, 1.0), 0.5, c.text.alpha(if c.dark { 0.15 } else { 0.22 }));
     let body = a.inset(PAD, PAD);
     if st.results.is_empty() {
         ui.center(tr("Nothing found"), body, 14.0, 400, c.dim);
@@ -150,14 +151,26 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
+pub fn selection(st: &State) -> Color {
+    let p = st.pal;
+    if p.dark || p.edge.is_some() {
+        p.raised
+    } else {
+        p.text.mix(p.accent, 0.45).alpha(0.14)
+    }
+}
+
+pub fn selected_row(st: &State, width: f32) -> Option<(Rect, f32)> {
+    st.results.get(st.selected)?;
+    Some((rect(0.0, st.selected as f32 * ROW + 1.0, width, ROW - 2.0), 13.0))
+}
+
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    ui.out.ring = selected_row(st, a.w);
     for (i, h) in st.results.iter().enumerate() {
         let q = a.cut_top(ROW).inset(0.0, 1.0);
-        if i == st.selected {
-            ui.out.ring = Some((q, 13.0));
-        }
         let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
         s.role = Role::Radio(i == st.selected);
         s.detail = h.sub.clone();
