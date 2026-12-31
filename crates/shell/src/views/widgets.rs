@@ -132,7 +132,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 }
                 ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
             }
-            ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
+            ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.secondary());
             for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
                 ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
@@ -319,7 +319,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
             let mut r = line.cut_left(w);
             line.cut_left(gap);
             let lw = ui.p.measure(l, 12.0, 400) + 5.0;
-            ui.text(l, r.cut_left(lw), 12.0, 400, c.faint);
+            ui.text(l, r.cut_left(lw), 12.0, 400, c.secondary());
             ui.text(v, r, 12.0, 600, *col);
         }
     }
@@ -330,7 +330,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let size = 10.8 * ((hours.w - 16.0) / 7.0 / (ui.p.measure(&st.clock(22 * 60), 10.8, 400) + 5.0)).min(1.0);
     let chance = |rain: f32| if rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() };
     for (r, h) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours(st.forecast)) {
-        ui.center(&st.clock(h.hour as i64 * 60), rect(r.x, r.y, r.w, 16.0), size, 400, c.faint);
+        ui.center(&st.clock(h.hour as i64 * 60), rect(r.x, r.y, r.w, 16.0), size, 400, c.secondary());
         ui.p.text(sky_glyph(h.sky, h.light), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
         ui.center(&degrees(st, h.temp), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
         ui.center(&chance(h.rain), rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
@@ -506,7 +506,7 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
                 ui.text(&name, t.cut_left(long), 12.5, 400, c.dim);
                 // Of a limit on spending the sum says more than the time.
                 let more = w.money(st.cfg.ai.shown(v)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| span(w.resets_at - now)));
-                ui.text(&more.unwrap_or_default(), t, 12.0, 400, c.faint);
+                ui.text(&more.unwrap_or_default(), t, 12.0, 400, c.secondary());
                 limit_bar(ui, rect(r.x, r.y + 22.0, r.w, 5.0), &w);
             }
         }
@@ -519,7 +519,7 @@ fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
     let c = &ui.c;
     let balance = p.balance.as_ref().map(|b| (b.text(), if b.amount > 0.0 { c.text } else { c.bad }));
     let spare = (p.spare > 0).then(|| (plural(p.spare as u64, "reset left to use", "resets left to use"), c.dim));
-    for (t, col) in [balance, spare, old(p, utc(ui.st)).map(|t| (t, c.faint))].into_iter().flatten() {
+    for (t, col) in [balance, spare, old(p, utc(ui.st)).map(|t| (t, c.secondary()))].into_iter().flatten() {
         let w = ui.p.measure(&t, 12.0, 400) + 4.0;
         if line.w < name + w {
             break;
@@ -533,12 +533,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (mut h, mut q) = service(ui, r, &p.maker);
     if let Some(old) = old(p, now) {
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
-        ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
+        ui.right(&old, h.cut_right(w), 11.5, 400, c.secondary());
     }
     let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
     ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
     if p.name != p.maker {
-        ui.text(&p.maker, h, 12.0, 400, c.faint);
+        ui.text(&p.maker, h, 12.0, 400, c.secondary());
     }
     for w in &p.windows {
         let mut l = q.cut_top(LIMIT);
@@ -554,12 +554,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
-        ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
+        ui.right(&when, t.cut_right(long), 12.0, 400, c.secondary());
         let name = window_name(&w);
         let long = ui.p.measure(&name, 13.0, 400) + 8.0;
         ui.text(&name, t.cut_left(long), 13.0, 400, c.dim);
         if let Some(m) = w.money(shown) {
-            ui.text(&words(&st.cfg.ai).replace("{}", &m.text()), t, 12.0, 400, c.faint);
+            ui.text(&words(&st.cfg.ai).replace("{}", &m.text()), t, 12.0, 400, c.secondary());
         }
         limit_bar(ui, rect(l.x, l.y + 5.0, l.w, 7.0), &w);
     }
@@ -661,7 +661,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
             rect(r.x - 4.0, r.bottom() - 19.0, r.w + 8.0, 16.0),
             11.0,
             if d == day { 600 } else { 400 },
-            if d == day { c.text } else { c.faint },
+            if d == day { c.text } else { c.secondary() },
         );
         if d <= today {
             ui.spot(r, &pair(weekday(d.weekday()), span(st.screen.total(d))), 9.0, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);

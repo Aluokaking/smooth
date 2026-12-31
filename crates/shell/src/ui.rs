@@ -503,7 +503,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             a.cut_left(pad);
         }
         if shown.is_empty() {
-            self.text(placeholder, a, size, 400, self.c.faint);
+            self.text(placeholder, a, size, 400, if size <= 12.0 { self.c.secondary() } else { self.c.faint });
         }
         // From where the text begins in the field, which is its right edge in a mirrored layout.
         let mirrored = self.p.mirrored();
@@ -583,7 +583,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let a = r.center(r.w - 40.0, 78.0);
         self.p.icon(glyph, rect(a.x, a.y, a.w, 26.0), 22.0, self.c.faint);
         self.center(title, rect(a.x, a.y + 32.0, a.w, 20.0), 13.0, 600, self.c.dim);
-        self.center(sub, rect(a.x, a.y + 52.0, a.w, 18.0), 12.0, 400, self.c.faint);
+        self.center(sub, rect(a.x, a.y + 52.0, a.w, 18.0), 12.0, 400, self.c.secondary());
     }
 }
 

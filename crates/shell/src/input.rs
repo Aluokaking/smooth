@@ -2437,7 +2437,7 @@ fn at_end(t: &TextBox) -> bool {
     t.anchor == t.caret && t.caret == t.len()
 }
 
-/// The result and the button that opens it have the same action, but different roles.
+/// Prepare both layout correction and pinyin once for the whole switcher list.
 fn switch_filter(q: &str) -> impl Fn(&str, &str) -> bool + '_ {
     use smooth_core::search::{other_layout, pinyin, score, score_exact};
     let other = other_layout(q);
@@ -2454,6 +2454,7 @@ fn result_target(focused: Option<&Act>, selected: Option<&Hit>) -> Option<Result
         _ => None,
     }
 }
+/// The result and the button that opens it have the same action, but different roles.
 fn opens_result(act: &Act, role: Role, selected: &ResultKey) -> bool {
     role == Role::Button && matches!(act, Act::Result(i) if i == selected)
 }
