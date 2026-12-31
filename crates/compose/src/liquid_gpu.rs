@@ -475,43 +475,41 @@ fn intersection(a: Bounds, b: Bounds) -> Option<Bounds> {
     (r[0] < r[2] && r[1] < r[3]).then_some(r)
 }
 
-fn newly_visible(next: Bounds, prev: Bounds) -> impl Iterator<Item = Bounds> {
-    let mid_top = next[1].max(prev[1]);
-    let mid_bot = next[3].min(prev[3]);
-    let candidates = [
-        [next[0], next[1], next[2], prev[1].min(next[3])],
-        [next[0], prev[3].max(next[1]), next[2], next[3]],
-        [next[0], mid_top, prev[0].min(next[2]), mid_bot],
-        [prev[2].max(next[0]), mid_top, next[2], mid_bot],
-    ];
-    candidates.into_iter().filter(|r| r[0] < r[2] && r[1] < r[3])
-}
-
 // A successful acquire may only carry cursor position or shape. Its resource
 // still has to be released, but contains no new desktop pixels.
 fn desktop_changed(info: &DXGI_OUTDUPL_FRAME_INFO) -> bool {
     info.AccumulatedFrames != 0 && info.LastPresentTime != 0
 }
 
-/// Preserve the gaps between independent lenses. A video between Spotlight
-/// and the bar should not regenerate the monitor's mip chain on every frame.
-fn visible_updates(dirty: &mut Vec<Bounds>, watch: &[Bounds], previous: &[Bounds], full: Bounds) {
-    dirty.retain_mut(|r| {
-        let mut hits = watch.iter().filter_map(|&w| intersection(*r, w));
-        let Some(first) = hits.next() else { return false };
-        *r = hits.fold(first, |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
-        true
-    });
-    if watch == previous || dirty == &[full] {
-        return;
-    }
-    // Newly exposed pixels may have changed while outside the old footprint.
-    for next in watch.iter().filter_map(|&w| intersection(w, full)) {
-        let overlap = previous.iter().filter_map(|&r| intersection(next, r)).max_by_key(|r| (r[2] - r[0]) * (r[3] - r[1]));
-        match overlap {
-            Some(prev) => dirty.extend(newly_visible(next, prev)),
-            None => dirty.push(next),
+/// DXGI can go silent indefinitely after an off-panel update. Keep mip zero
+/// current while its frame is owned, and defer filtering until an affected
+/// lens is visible. A bounded list avoids growing with an offscreen video.
+#[derive(Default)]
+struct Unfiltered(Vec<Bounds>);
+impl Unfiltered {
+    fn record(&mut self, dirty: &[Bounds]) {
+        for &r in dirty {
+            if self.0.iter().any(|&b| intersection(b, r) == Some(r)) {
+                continue;
+            }
+            if self.0.len() == 64 {
+                let b = &mut self.0[0];
+                *b = [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])];
+            } else {
+                self.0.push(r)
+            }
         }
+    }
+    fn intersects(&self, r: Bounds) -> bool {
+        self.0.iter().any(|&b| intersection(b, r).is_some())
+    }
+    fn expose(&mut self, watch: &[Bounds], dirty: &mut Vec<Bounds>) -> bool {
+        if !watch.iter().any(|&r| self.intersects(r)) {
+            return false;
+        }
+        std::mem::swap(dirty, &mut self.0);
+        self.0.clear();
+        true
     }
 }
 
@@ -570,11 +568,12 @@ struct MonitorBackdrop {
     frame_seq: u64,
     last_dirty: Vec<Bounds>,
     pending: Vec<Bounds>,
-    last_watch: Vec<Bounds>,
+    unfiltered: Unfiltered,
     meta: FrameMetadata,
 }
 
 pub struct LiquidGpu {
+    generation: u64,
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
     adapter: IDXGIAdapter,
@@ -587,6 +586,7 @@ pub struct LiquidGpu {
 }
 
 thread_local! {
+    static RETRY: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     static SHARED_GPU: RefCell<Option<Rc<RefCell<LiquidGpu>>>> = const { RefCell::new(None) };
 }
 
@@ -604,19 +604,29 @@ impl LiquidGpu {
                     return Ok(g.clone());
                 }
             }
-            let fresh = Rc::new(RefCell::new(Self::new()?));
+            // A removed device can take seconds to return. Share the cooldown
+            // across all monitors and never hand a removed device back.
+            *slot = None;
+            if RETRY.get().is_some_and(|t| Instant::now() < t) {
+                return Err(Error::empty());
+            }
+            let fresh = Rc::new(RefCell::new(Self::new().inspect_err(|_| RETRY.set(Some(Instant::now() + Duration::from_secs(2))))?));
+            RETRY.set(None);
             *slot = Some(fresh.clone());
             Ok(fresh)
         })
     }
 
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
     /// Release desktop duplication while the overlay is hidden. Keep the sequence
     /// number so a newly acquired frame invalidates the previous lenses.
     pub fn pause_monitor(&mut self, id: isize) {
         if let Some(m) = self.monitors.get_mut(&id) {
             m.dupl = None;
             m.has_live = false;
-            m.last_watch.clear();
+            m.unfiltered.0.clear();
         }
     }
 
@@ -626,6 +636,7 @@ impl LiquidGpu {
             if let Some(g) = cell.borrow().as_ref() {
                 if let Ok(mut gpu) = g.try_borrow_mut() {
                     gpu.monitors.clear();
+                    gpu.generation = gpu.generation.wrapping_add(1);
                 }
             }
         });
@@ -672,6 +683,7 @@ impl LiquidGpu {
             let glass_cb = make_buffer(&device, std::mem::size_of::<GlassCb>())?;
 
             Ok(Self {
+                generation: 1,
                 device,
                 ctx,
                 adapter,
@@ -738,7 +750,7 @@ impl LiquidGpu {
                 frame_seq: 0,
                 last_dirty: Vec::new(),
                 pending: Vec::new(),
-                last_watch: Vec::new(),
+                unfiltered: Unfiltered::default(),
                 meta: FrameMetadata::default(),
             });
         }
@@ -755,7 +767,7 @@ impl LiquidGpu {
                 entry.dupl = created;
                 entry.next_retry = None;
                 entry.has_live = false;
-                entry.last_watch.clear();
+                entry.unfiltered.0.clear();
             } else {
                 entry.next_retry = Some(now + Duration::from_secs(2));
             }
@@ -789,25 +801,14 @@ impl LiquidGpu {
                                     if copy_full {
                                         entry.pending.clear();
                                         entry.pending.push(full);
-                                    } else {
-                                        visible_updates(&mut entry.pending, watch, &entry.last_watch, full);
                                     }
-                                    entry.last_watch.clear();
-                                    entry.last_watch.extend_from_slice(watch);
-                                    if !entry.pending.is_empty() {
-                                        for &[l, t, r, b] in &entry.pending {
-                                            let region = D3D11_BOX { left: l as u32, top: t as u32, front: 0, right: r as u32, bottom: b as u32, back: 1 };
-                                            self.ctx.CopySubresourceRegion(&entry.tex, 0, l as u32, t as u32, 0, &src_tex, 0, Some(&region));
-                                        }
-                                        self.ctx.GenerateMips(&entry.srv);
-                                        std::mem::swap(&mut entry.last_dirty, &mut entry.pending);
-                                        if entry.last_dirty == [full] {
-                                            entry.last_dirty.clear();
-                                        }
-                                        entry.has_live = true;
-                                        entry.last_wall = None;
-                                        entry.frame_seq = entry.frame_seq.wrapping_add(1).max(1);
+                                    for &[l, t, r, b] in &entry.pending {
+                                        let region = D3D11_BOX { left: l as u32, top: t as u32, front: 0, right: r as u32, bottom: b as u32, back: 1 };
+                                        self.ctx.CopySubresourceRegion(&entry.tex, 0, l as u32, t as u32, 0, &src_tex, 0, Some(&region));
                                     }
+                                    entry.unfiltered.record(&entry.pending);
+                                    entry.has_live = true;
+                                    entry.last_wall = None;
                                 }
                             } else {
                                 drop_dupl = true;
@@ -816,7 +817,7 @@ impl LiquidGpu {
                         let _ = dupl.ReleaseFrame();
                     }
                     Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                        // Desktop unchanged since last captured frame: keep existing mip texture.
+                        // Pending mip updates can still be exposed below.
                     }
                     Err(_) => {
                         drop_dupl = true;
@@ -827,8 +828,15 @@ impl LiquidGpu {
         if drop_dupl {
             entry.dupl = None;
             entry.has_live = false;
-            entry.last_watch.clear();
+            entry.unfiltered.0.clear();
             entry.next_retry = Some(now + Duration::from_millis(1500));
+        }
+
+        // Also run on a timeout or cursor-only frame. No need to reacquire
+        // duplication or wait for the next change on a static desktop.
+        if entry.has_live && entry.unfiltered.expose(watch, &mut entry.last_dirty) {
+            unsafe { self.ctx.GenerateMips(&entry.srv) };
+            entry.frame_seq = entry.frame_seq.wrapping_add(1).max(1);
         }
 
         // Fallback to wallpaper bitmap if no live desktop frame has been captured yet.
@@ -860,6 +868,10 @@ impl LiquidGpu {
         }
 
         Ok((entry.frame_seq, entry.has_live))
+    }
+
+    pub fn unfiltered(&self, monitor_id: isize, rect: Bounds) -> bool {
+        self.monitors.get(&monitor_id).is_some_and(|m| m.unfiltered.intersects(rect))
     }
 
     pub fn intersects_dirty(&self, monitor_id: isize, rect: Bounds) -> bool {
@@ -1029,12 +1041,18 @@ mod tests {
     }
 
     #[test]
-    fn clips_dirty_pixels_and_refreshes_newly_visible_strips() {
-        let bounds = [10, 10, 40, 40];
-        assert_eq!(intersection([0, 0, 10, 20], bounds), None);
-        assert_eq!(intersection([5, 15, 30, 60], bounds), Some([10, 15, 30, 40]));
-        assert_eq!(newly_visible(bounds, bounds).count(), 0);
-        assert_eq!(newly_visible(bounds, [0, 10, 35, 40]).collect::<Vec<_>>(), [[35, 10, 40, 40]]);
+    fn static_desktop_flushes_mips_on_bounds_expansion_only_once() {
+        let bar = [0, 90, 100, 100];
+        let panel = [20, 20, 80, 60];
+        let mut pending = Unfiltered::default();
+        let mut last = vec![bar];
+        pending.record(&[panel]);
+        assert!(!pending.expose(&[bar], &mut last));
+        assert_eq!(last, [bar]);
+        // No intervening AcquireNextFrame success.
+        assert!(pending.expose(&[bar, panel], &mut last));
+        assert_eq!(last, [panel]);
+        assert!(!pending.expose(&[bar, panel], &mut last));
     }
 
     #[test]
@@ -1051,17 +1069,17 @@ mod tests {
 
     #[test]
     fn unchanged_lenses_ignore_motion_in_the_gap_but_refresh_exposed_pixels() {
-        let full = [0, 0, 100, 100];
         let watch = [[10, 10, 40, 40], [0, 80, 100, 100]];
-        let mut dirty = vec![[0, 52, 100, 74]];
-        visible_updates(&mut dirty, &watch, &watch, full);
-        assert!(dirty.is_empty());
-        let moved = [[8, 10, 40, 40], watch[1]];
-        visible_updates(&mut dirty, &moved, &watch, full);
-        assert_eq!(dirty, [[8, 10, 10, 40]]);
-        dirty = vec![[5, 70, 50, 90]];
-        visible_updates(&mut dirty, &watch, &moved, full);
-        assert_eq!(dirty, [[5, 80, 50, 90]]);
+        let mut pending = Unfiltered::default();
+        let mut last = vec![];
+        for i in 0..500 {
+            pending.record(&[[i, 52, i + 1, 74]])
+        }
+        assert!(pending.0.len() <= 64);
+        assert!(!pending.expose(&watch, &mut last));
+        assert!(pending.expose(&[[10, 10, 40, 53], watch[1]], &mut last));
+        assert!(last.iter().any(|&r| intersection([10, 52, 12, 53], r).is_some()));
+        assert_eq!(intersection([0, 0, 10, 20], watch[0]), None);
     }
 
     #[test]

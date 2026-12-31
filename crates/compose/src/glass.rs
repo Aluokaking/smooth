@@ -147,6 +147,7 @@ pub struct Glass {
     frost: RefCell<Option<SpriteVisual>>,
     /// Hardware D3D11 Atrium-style Liquid Glass swap chain, created lazily for `Backdrop::Liquid`.
     liquid: RefCell<Option<(GpuLens, LiquidStyle)>>,
+    retry_lens: Cell<Option<Instant>>,
     last_render: Cell<(u64, [i32; 5], u64)>,
 }
 
@@ -242,6 +243,7 @@ impl Glass {
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             liquid: RefCell::new(None),
+            retry_lens: Cell::new(None),
             last_render: Cell::new((0, [0; 5], 0)),
             frost: RefCell::new(None),
         })
@@ -267,17 +269,15 @@ impl Glass {
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         if let Backdrop::Liquid(ls) = &s.backdrop {
-            let mut slot = self.liquid.borrow_mut();
-            // Recreate the swap chain if the underlying D3D11 device was removed/replaced.
-            if let Some((lens, cur)) = slot.as_ref() {
-                if !lens.device_healthy() || !Rc::ptr_eq(&cur.gpu, &ls.gpu) {
-                    let _ = self.lens_slot.Children().and_then(|k| k.Remove(&lens.visual));
-                    *slot = None;
-                }
+            let stale = self.liquid.borrow().as_ref().is_some_and(|(lens, cur)| !lens.device_healthy() || !Rc::ptr_eq(&cur.gpu, &ls.gpu) || self.retry_lens.get().is_some());
+            if stale {
+                self.clear_liquid();
             }
-            if let Some((_, cur)) = slot.as_mut() {
-                if cur.params != ls.params || cur.monitor != ls.monitor || cur.scale != ls.scale {
-                    self.last_render.set((0, [0; 5], 0));
+            self.retry_lens.set(None);
+            let mut slot = self.liquid.borrow_mut();
+            if let Some((lens, cur)) = slot.as_mut() {
+                if cur.style_gen != ls.style_gen || cur.params != ls.params || cur.monitor != ls.monitor || cur.scale != ls.scale {
+                    self.fallback(lens);
                 }
                 *cur = ls.clone();
             } else {
@@ -290,9 +290,11 @@ impl Glass {
                     lens.visual.SetIsVisible(false)?;
                     self.lens_slot.Children()?.InsertAtTop(&lens.visual)?;
                     *slot = Some((lens, ls.clone()));
+                } else {
+                    self.retry_lens.set(Some(Instant::now() + Duration::from_secs(2)));
                 }
             }
-        } else if self.liquid.borrow().is_some() {
+        } else if self.liquid.borrow().is_some() || self.retry_lens.get().is_some() {
             self.clear_liquid();
         }
         match &s.backdrop {
@@ -356,10 +358,14 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    pub fn retry_at(&self) -> Option<Instant> {
+        self.retry_lens.get()
+    }
     pub fn needs_liquid(&self) -> bool {
         !self.bare.get() && (self.visible() || self.leaving()) && self.liquid.borrow().is_some()
     }
     fn clear_liquid(&self) {
+        self.retry_lens.set(None);
         if let Some((lens, _)) = self.liquid.borrow_mut().take() {
             let _ = self.lens_slot.Children().and_then(|k| k.Remove(&lens.visual));
         }
@@ -371,7 +377,7 @@ impl Glass {
 
     /// Re-render the GPU Liquid Glass surface when the backdrop or island geometry changed.
     pub fn render_liquid(&self, now: Instant) {
-        if !self.needs_liquid() {
+        if !self.needs_liquid() || self.retry_lens.get().is_some() {
             return;
         }
         let Ok(mut slot) = self.liquid.try_borrow_mut() else {
@@ -388,6 +394,12 @@ impl Glass {
             return;
         };
         let seq = gpu_ref.frame_seq(ls.monitor.id);
+        if seq == 0 || gpu_ref.unfiltered(ls.monitor.id, shape.liquid_bounds()) {
+            if self.last_render.get().0 != 0 {
+                self.fallback(lens);
+            }
+            return;
+        }
         let key = [shape.rect.x.round() as i32, shape.rect.y.round() as i32, shape.rect.w.round() as i32, shape.rect.h.round() as i32, shape.radius.round() as i32];
         let (prev, prev_key, style) = self.last_render.get();
         if !needs_pass(prev, seq, prev_key == key && style == ls.style_gen, || gpu_ref.intersects_dirty(ls.monitor.id, shape.liquid_bounds())) {
@@ -408,29 +420,17 @@ impl Glass {
             }
             Ok(false) => {}
             Err(_) => {
-                // Device lost or swapchain failure: fall back cleanly to host backdrop and rebuild on next device recovery.
-                let _ = lens.visual.SetIsVisible(false);
-                let _ = self.backdrop.SetIsVisible(true);
-                let _ = self.tint.SetIsVisible(true);
-                let _ = self.rim.SetIsVisible(true);
-                if !lens.device_healthy() {
-                    if let Ok(fresh_gpu) = LiquidGpu::shared() {
-                        if let Ok(new_lens) = GpuLens::new(&self.gfx.compositor, fresh_gpu.clone(), shape.rect.w.round().max(4.0) as u32, shape.rect.h.round().max(4.0) as u32) {
-                            let _ = self.lens_slot.Children().and_then(|k| k.Remove(&lens.visual));
-                            if self.expr(h!("Vector3(g.px - g.w * g.ax - 2, g.py - g.h * g.ay - 2, 0)")).and_then(|a| new_lens.visual.StartAnimation(h!("Offset"), &a)).is_ok()
-                                && self.expr(h!("Vector2(g.w + 4, g.h + 4)")).and_then(|a| new_lens.visual.StartAnimation(h!("Size"), &a)).is_ok()
-                                && self.lens_slot.Children().and_then(|k| k.InsertAtTop(&new_lens.visual)).is_ok()
-                            {
-                                let _ = new_lens.visual.SetIsVisible(false);
-                                *lens = new_lens;
-                                ls.gpu = fresh_gpu;
-                                self.last_render.set((0, [0; 5], 0));
-                            }
-                        }
-                    }
-                }
+                self.fallback(lens);
+                self.retry_lens.set(Some(now + Duration::from_secs(2)));
             }
         }
+    }
+    fn fallback(&self, lens: &GpuLens) {
+        let _ = lens.visual.SetIsVisible(false);
+        let _ = self.backdrop.SetIsVisible(true);
+        let _ = self.tint.SetIsVisible(true);
+        let _ = self.rim.SetIsVisible(true);
+        self.last_render.set((0, [0; 5], 0));
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -735,6 +735,11 @@ pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_restarted_sequence_with_the_same_number_redraws_on_generation_change() {
+        assert!(needs_pass(1, 1, false, || unreachable!()));
+        assert!(needs_pass(0, 1, true, || unreachable!()));
+    }
     #[test]
     fn static_frames_skip_the_shader_but_motion_and_missed_deltas_do_not() {
         assert!(!needs_pass(0, 0, false, || unreachable!()));

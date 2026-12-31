@@ -1193,7 +1193,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    fn style(glass: &Glass, cx: &Cx, style: &GlassStyle, what: &What) -> Result<()> {
+    pub(crate) fn style(glass: &Glass, cx: &Cx, style: &GlassStyle, what: &What) -> Result<()> {
         if cx.st.spot_lens(what) {
             let mut style = style.clone();
             if let Backdrop::Liquid(ls) = &mut style.backdrop {

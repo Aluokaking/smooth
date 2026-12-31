@@ -258,6 +258,8 @@ pub struct Overlay {
     capture_interval: Duration,
     active_until: Option<Instant>,
     liquid_generation: u64,
+    gpu_generation: u64,
+    liquid_retry: Option<Instant>,
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
@@ -358,6 +360,8 @@ impl Overlay {
             capture_interval: win::frame_interval(&m.name),
             active_until: None,
             liquid_generation: 0,
+            gpu_generation: 0,
+            liquid_retry: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
@@ -458,7 +462,10 @@ impl Overlay {
     /// Use the compositor's static wallpaper path when power saving, including on a live change of mode.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
         let look = &st.cfg.look;
-        let gpu = (!solid && !st.saving() && look.glass.liquid()).then(LiquidGpu::shared).and_then(Result::ok);
+        let wants_liquid = !solid && !st.saving() && look.glass.liquid();
+        let gpu = wants_liquid.then(LiquidGpu::shared).and_then(Result::ok);
+        self.liquid_retry = (wants_liquid && gpu.is_none()).then(|| Instant::now() + Duration::from_secs(2));
+        self.gpu_generation = gpu.as_ref().map_or(0, |g| g.borrow().generation());
         win::exclude_from_capture(self.show, gpu.is_some());
         if let Backdrop::Liquid(old) = &self.style.backdrop {
             if gpu.as_ref().is_none_or(|new| !Rc::ptr_eq(new, &old.gpu)) {
@@ -467,7 +474,7 @@ impl Overlay {
         }
         self.last_capture = None;
         self.active_until = None;
-        self.wall_fallback = wall.filter(|_| gpu.is_some()).cloned();
+        self.wall_fallback = wall.filter(|_| wants_liquid).cloned();
         let backdrop = match (gpu, wall) {
             _ if solid => Backdrop::Solid,
             (Some(gpu), _) => {
@@ -476,6 +483,7 @@ impl Overlay {
                 let params = LiquidParams::from_look(st.pal.dark, look.glass == smooth_core::config::Glass::Frosted, look.tint, look.refraction, st.pal.accent);
                 Backdrop::Liquid(LiquidStyle { gpu, monitor, params, scale: self.scale, style_gen: self.liquid_generation })
             }
+            _ if wants_liquid => Backdrop::Live,
             (_, Some(b)) => {
                 let l = self.gfx.layer()?;
                 l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
@@ -500,6 +508,9 @@ impl Overlay {
         {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
+        }
+        for (s, _) in &self.leaving {
+            done = done.and(Surface::style(&s.glass, &cx, &self.style, &s.what));
         }
         if let Some(b) = &self.band {
             b.style(&self.style, &st.pal)?;
@@ -1546,7 +1557,7 @@ impl Overlay {
             }
         }
     }
-    fn lenses(&self) -> impl Iterator<Item = &Glass> {
+    fn pieces(&self) -> impl Iterator<Item = &Glass> {
         self.bar
             .iter()
             .filter(|(i, _)| self.side.shows(*i))
@@ -1556,18 +1567,38 @@ impl Overlay {
             .chain(self.leaving.iter().map(|l| &l.0))
             .map(|s| &s.glass)
             .chain(self.band.iter().filter(|_| self.side == Side::Here))
-            .filter(|g| g.needs_liquid())
+    }
+    fn lenses(&self) -> impl Iterator<Item = &Glass> {
+        self.pieces().filter(|g| g.needs_liquid())
     }
 
     /// The overlay owns the single capture deadline for all pieces on this monitor.
-    fn liquid_tick(&mut self, now: Instant, awake: bool) -> Option<Instant> {
-        let Backdrop::Liquid(ls) = &self.style.backdrop else { return None };
+    fn liquid_tick(&mut self, now: Instant, awake: bool, st: &State, motion: Motion) -> Option<Instant> {
+        if awake && self.side != Side::Gone {
+            let retry = self.liquid_retry.or_else(|| self.pieces().filter_map(Glass::retry_at).min());
+            let mut rebind = retry.is_some_and(|t| now >= t);
+            if let Backdrop::Liquid(ls) = &self.style.backdrop {
+                if self.last_capture.is_none_or(|t| now.duration_since(t) >= self.capture_interval) {
+                    rebind |= LiquidGpu::shared().map_or(true, |g| needs_rebind(Rc::ptr_eq(&ls.gpu, &g), self.gpu_generation, g.borrow().generation()));
+                }
+            } else if !rebind {
+                return retry;
+            }
+            if rebind {
+                let wall = self.wall_fallback.clone();
+                if self.restyle(st, motion, false, wall.as_ref()).is_err() {
+                    self.liquid_retry = Some(now + Duration::from_secs(2));
+                }
+            }
+        }
+        let retry = self.liquid_retry.or_else(|| self.pieces().filter_map(Glass::retry_at).min());
+        let Backdrop::Liquid(ls) = &self.style.backdrop else { return retry.filter(|_| awake && self.side != Side::Gone) };
         if !awake || self.side == Side::Gone || self.lenses().next().is_none() {
             if self.last_capture.take().is_some() {
                 ls.gpu.borrow_mut().pause_monitor(self.m.id);
                 self.active_until = None;
             }
-            return None;
+            return retry.filter(|_| awake && self.side != Side::Gone);
         }
         let moving = self.lenses().any(|g| !g.settled(now));
         // Use the display cadence during motion, including activity *behind*
@@ -1580,18 +1611,16 @@ impl Overlay {
             }
         };
         if self.last_capture.is_none_or(|t| now.duration_since(t) >= interval(self.active_until)) {
-            if let Ok(gpu) = LiquidGpu::shared() {
-                let mut regions = std::mem::take(&mut self.capture_regions);
-                regions.clear();
-                regions.extend(self.lenses().map(|g| g.shape(now).liquid_bounds()));
-                let mut gpu = gpu.borrow_mut();
-                let before = gpu.frame_seq(self.m.id);
-                let frame = gpu.poll_monitor(ls.monitor, self.wall_fallback.as_ref(), now, &regions);
-                if frame.is_ok_and(|(seq, live)| live && seq != before) {
-                    self.active_until = Some(now + Duration::from_millis(100));
-                }
-                self.capture_regions = regions;
+            let mut regions = std::mem::take(&mut self.capture_regions);
+            regions.clear();
+            regions.extend(self.lenses().map(|g| g.shape(now).liquid_bounds()));
+            let mut gpu = ls.gpu.borrow_mut();
+            let before = gpu.frame_seq(self.m.id);
+            let frame = gpu.poll_monitor(ls.monitor, self.wall_fallback.as_ref(), now, &regions);
+            if frame.is_ok_and(|(seq, live)| live && seq != before) {
+                self.active_until = Some(now + Duration::from_millis(100));
             }
+            self.capture_regions = regions;
             self.last_capture = Some(now);
         }
         for glass in self.lenses() {
@@ -1601,7 +1630,7 @@ impl Overlay {
     }
 
     /// Finish what was scheduled. Returns when to look again.
-    pub fn tick(&mut self, now: Instant, awake: bool) -> Option<Instant> {
+    pub fn tick(&mut self, now: Instant, awake: bool, st: &State, motion: Motion) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
             if let Some(t) = t {
@@ -1659,7 +1688,7 @@ impl Overlay {
         }
         soon(self.hide_at);
         soon(self.fit(now));
-        soon(self.liquid_tick(now, awake));
+        soon(self.liquid_tick(now, awake, st, motion));
         next
     }
     pub fn raise(&self) {
@@ -1719,6 +1748,11 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
     ThumbPlan::Wait(now + delay)
 }
 
+/// Device replacement and capture resets can both restart the frame counter.
+fn needs_rebind(same_device: bool, previous: u64, current: u64) -> bool {
+    !same_device || previous != current
+}
+
 /// A place on a screen as pixels of the desktop, the short numbers Windows wants for it.
 fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
     let at = |from: i32, v: f32| i16::try_from(from + (v * scale).round() as i32).ok();
@@ -1728,6 +1762,12 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_device_or_capture_change_invalidates_existing_lenses() {
+        assert!(!needs_rebind(true, 1, 1));
+        assert!(needs_rebind(false, 1, 1));
+        assert!(needs_rebind(true, 1, 2));
+    }
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);
