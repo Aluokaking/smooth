@@ -227,6 +227,10 @@ fn program(target: &str) -> Option<(&str, &str)> {
 /// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`.
 pub fn program_score(query: &str, target: &str) -> Option<i32> {
     let (name, file) = program(target)?;
+    file_score(query, name, file)
+}
+
+fn file_score(query: &str, name: &str, file: &str) -> Option<i32> {
     if name.eq_ignore_ascii_case(query) || file.eq_ignore_ascii_case(query) {
         return Some(1000);
     }
@@ -336,6 +340,10 @@ pub struct AppKey {
     name: Name,
     compact: String,
     stem: String,
+    /// Original filename and the byte offset of its extension, for exact matches.
+    program: Option<(String, usize)>,
+    /// Only unqualified registered IDs can stand in for a localized name.
+    short_id: Option<String>,
     aliases: &'static [&'static str],
     reading: Option<Reading>,
 }
@@ -343,12 +351,22 @@ pub struct AppKey {
 impl AppKey {
     pub fn new(name: &str, target: &str, id: &str) -> Self {
         let key = compact(name);
-        let stem = program(target).map(|(stem, _)| compact(stem)).unwrap_or_default();
-        Self { name: Name::new(name), aliases: aliases(&key, id, &stem), compact: key, stem, reading: Reading::new(name) }
+        let file = program(target);
+        let stem = file.map(|(stem, _)| compact(stem)).unwrap_or_default();
+        Self {
+            name: Name::new(name),
+            aliases: aliases(&key, id, &stem),
+            compact: key,
+            stem,
+            program: file.map(|(name, file)| (file.to_string(), name.len())),
+            short_id: (id.len() >= 3 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.to_ascii_lowercase()),
+            reading: Reading::new(name),
+        }
     }
 }
 
-pub struct AppQuery {
+pub struct AppQuery<'a> {
+    raw: &'a str,
     words: Vec<Vec<char>>,
     mistaken: Option<Vec<Vec<char>>>,
     phonetic: Option<String>,
@@ -356,14 +374,14 @@ pub struct AppQuery {
     compact: String,
 }
 
-impl AppQuery {
-    pub fn new(query: &str, other: Option<&str>) -> Self {
+impl<'a> AppQuery<'a> {
+    pub fn new(query: &'a str, other: Option<&str>) -> Self {
         let pieces: Vec<_> = query.split_whitespace().map(compact).filter(|w| !w.is_empty()).collect();
         let mut key = pieces.concat();
         if key.chars().count() < 2 || !query.chars().all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '_' | '.')) {
             key.clear();
         }
-        Self { words: query_words(query), mistaken: other.map(query_words), phonetic: phonetic_query(query), pieces, compact: key }
+        Self { raw: query, words: query_words(query), mistaken: other.map(query_words), phonetic: phonetic_query(query), pieces, compact: key }
     }
     pub fn phonetic(&self, key: &AppKey) -> Option<i32> {
         key.reading.as_ref()?.score(self.phonetic.as_deref()?)
@@ -371,11 +389,12 @@ impl AppQuery {
     pub fn exact(&self, key: &AppKey) -> Option<i32> {
         key.name.rank(&self.words, false).max(self.phonetic(key))
     }
-    pub fn literal(&self, key: &AppKey, id: &str) -> Option<i32> {
+    pub fn literal(&self, key: &AppKey) -> Option<i32> {
         let other = self.mistaken.as_ref().and_then(|q| key.name.rank(q, false)).map(|s| s - 90);
-        key.name.rank(&self.words, true).max(other).max(self.alias(key, id))
+        let file = key.program.as_ref().and_then(|(file, end)| file_score(self.raw, &file[..*end], file));
+        key.name.rank(&self.words, true).max(other).max(self.alias(key)).max(file)
     }
-    fn alias(&self, key: &AppKey, id: &str) -> Option<i32> {
+    fn alias(&self, key: &AppKey) -> Option<i32> {
         let q = self.compact.as_str();
         if q.is_empty() {
             return None;
@@ -393,7 +412,7 @@ impl AppQuery {
         if key.stem == q {
             return Some(930);
         }
-        if q.len() >= 3 && id.bytes().all(|b| b.is_ascii_alphanumeric()) && id.get(..q.len()).is_some_and(|s| s.eq_ignore_ascii_case(q)) {
+        if q.len() >= 3 && key.short_id.as_ref().is_some_and(|id| id.starts_with(q)) {
             return Some(450);
         }
         (key.compact.contains(q) || key.stem.contains(q) || self.pieces.len() > 1 && self.pieces.iter().all(|w| key.compact.contains(w) || key.stem.contains(w))).then_some(270)
@@ -593,6 +612,18 @@ mod tests {
         }
         for q in ["http:///folder", "https://?query", "http://#anchor", "http://:8080", "https://user@/path"] {
             assert_eq!(as_url(q), None, "{q}");
+        }
+    }
+    #[test]
+    fn indexed_programs_keep_exact_file_and_registered_id_matching() {
+        let key = AppKey::new("终端", r"C:\Tools\终端.Test.exe", "ExampleTerminal");
+        let score = |q| AppQuery::new(q, None).literal(&key);
+        assert_eq!(score("终端.Test"), Some(1000));
+        assert_eq!(score("终端.TEST.exe"), Some(1000));
+        assert_eq!(score("EXAMP"), Some(450));
+        let shared = AppKey::new("Reader", r"C:\Tools\chrome_proxy.exe", "Google.Chrome!Reader");
+        for q in ["google", "chrome", "chrome_proxy.exe", "tools"] {
+            assert_eq!(AppQuery::new(q, None).literal(&shared), None);
         }
     }
     #[test]

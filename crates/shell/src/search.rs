@@ -322,7 +322,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
         let translated = entry.translated.as_ref().and_then(|(_, key)| query.exact(key));
         let phonetic = query.phonetic(&entry.key);
-        let literal = query.literal(&entry.key, &a.id).max((!a.shared).then(|| search::program_score(q, &a.target)).flatten());
+        let literal = query.literal(&entry.key);
         let (title, name) = match &entry.translated {
             Some((title, _)) if translated > literal.max(phonetic) => (*title, *title),
             _ => (a.name.as_str(), entry.name.as_str()),
