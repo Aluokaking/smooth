@@ -620,6 +620,13 @@ impl LiquidGpu {
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    /// Release duplication and D3D objects on the UI thread before Windows
+    /// begins process teardown. DXGI cannot safely run from a TLS destructor.
+    pub fn shutdown() {
+        SHARED_GPU.with(|slot| drop(slot.take()));
+        RETRY.set(None);
+    }
+
     /// Release desktop duplication while the overlay is hidden. Keep the sequence
     /// number so a newly acquired frame invalidates the previous lenses.
     pub fn pause_monitor(&mut self, id: isize) {
@@ -1012,6 +1019,17 @@ impl GpuLens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_releases_the_shared_device_before_thread_exit() {
+        let gpu = LiquidGpu::shared().unwrap();
+        let device = Rc::downgrade(&gpu);
+        drop(gpu);
+        assert_eq!(device.strong_count(), 1);
+        LiquidGpu::shutdown();
+        assert!(device.upgrade().is_none());
+        LiquidGpu::shutdown();
+    }
 
     #[test]
     fn frost_thresholds_and_specular_width_follow_dips() {

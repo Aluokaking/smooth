@@ -3922,8 +3922,9 @@ pub fn start(run: Run) -> Result<()> {
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
-    Ok(())
+    let result = App::new(run).map(|mut app| app.main_loop());
+    smooth_compose::LiquidGpu::shutdown();
+    result
 }
 
 /// The windows that can cover something. `behind`: those the desktop was raised over.
