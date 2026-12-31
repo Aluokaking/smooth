@@ -271,6 +271,7 @@ Pin to Start = Pripni na Začetek
 Folder = Mapa
 File = Datoteka
 Show in folder = Pokaži v mapi
+Copy result = Kopiraj rezultat
 Copy the path = Kopiraj pot
 Remove from the list = Odstrani s seznama
 Open file location = Odpri mesto datoteke

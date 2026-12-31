@@ -269,6 +269,7 @@ Pin to Start = Fixar no Iniciar
 Folder = Pasta
 File = Arquivo
 Show in folder = Mostrar na pasta
+Copy result = Copiar resultado
 Copy the path = Copiar o caminho
 Remove from the list = Remover da lista
 Open file location = Abrir local do arquivo

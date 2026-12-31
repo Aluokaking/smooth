@@ -270,6 +270,7 @@ Pin to Start = Закріпити в меню «Пуск»
 Folder = Папка
 File = Файл
 Show in folder = Показати в папці
+Copy result = Копіювати результат
 Copy the path = Копіювати шлях
 Remove from the list = Видалити зі списку
 Open file location = Розташування файлу

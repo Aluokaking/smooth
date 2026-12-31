@@ -350,11 +350,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
-        Menu::ResultActions(n) => {
-            let mut actions = vec![i(g::RIGHT, tr("Open"), Act::Result(*n))];
-            if let Some(hit) = st.results.get(*n) {
-                actions.extend(hit.more.iter().map(|(glyph, label, act)| i(*glyph, label, act.clone())));
-            }
+        Menu::ResultActions(key) => {
+            let Some(hit) = key.hit(st) else { return vec![] };
+            let glyph = if matches!(hit.act, Act::Copy(_)) { g::COPY } else { g::RIGHT };
+            let mut actions = vec![i(glyph, hit.primary(), Act::Result(key.clone()))];
+            actions.extend(hit.actions(st).into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             actions
         }
         Menu::Power => {

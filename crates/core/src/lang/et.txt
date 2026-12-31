@@ -269,6 +269,7 @@ Pin to Start = Kinnita menüüsse Start
 Folder = Kaust
 File = Fail
 Show in folder = Kuva kaustas
+Copy result = Kopeeri tulemus
 Copy the path = Kopeeri tee
 Remove from the list = Eemalda loendist
 Open file location = Ava faili asukoht

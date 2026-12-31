@@ -271,6 +271,7 @@ Pin to Start = Piespraust izvēlnei Sākt
 Folder = Mape
 File = Fails
 Show in folder = Rādīt mapē
+Copy result = Kopēt rezultātu
 Copy the path = Kopēt ceļu
 Remove from the list = Noņemt no saraksta
 Open file location = Atvērt faila atrašanās vietu

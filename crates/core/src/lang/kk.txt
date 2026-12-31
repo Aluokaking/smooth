@@ -270,6 +270,7 @@ Pin to Start = «Бастау» мәзіріне бекіту
 Folder = Қалта
 File = Файл
 Show in folder = Қалтада көрсету
+Copy result = Нәтижені көшіру
 Copy the path = Жолын көшіру
 Remove from the list = Тізімнен алып тастау
 Open file location = Файл орнын ашу

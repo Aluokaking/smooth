@@ -269,6 +269,7 @@ Pin to Start = Fäst på Start
 Folder = Mapp
 File = Fil
 Show in folder = Visa i mapp
+Copy result = Kopiera resultat
 Copy the path = Kopiera sökvägen
 Remove from the list = Ta bort från listan
 Open file location = Öppna filens plats

@@ -271,6 +271,7 @@ Pin to Start = Prisegti prie „Pradėti“
 Folder = Aplankas
 File = Failas
 Show in folder = Rodyti aplanke
+Copy result = Kopijuoti rezultatą
 Copy the path = Kopijuoti kelią
 Remove from the list = Šalinti iš sąrašo
 Open file location = Atidaryti failo vietą

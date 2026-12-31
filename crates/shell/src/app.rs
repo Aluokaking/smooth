@@ -1780,7 +1780,7 @@ impl App {
                 self.say(tr("The pins are in Start now"), "");
             }
             Msg::Apps(v) => {
-                if st.apps == v {
+                if *st.apps == v {
                     return;
                 }
                 let gone = st.apps.iter().filter(|a| !v.iter().any(|b| b.id == a.id));
@@ -1794,7 +1794,7 @@ impl App {
                     st.icons.borrow_mut().retain(|k, _| !other.contains(k));
                     self.dirty |= topic::ICONS;
                 }
-                st.apps = v;
+                st.apps = v.into();
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -1853,6 +1853,7 @@ impl App {
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     crate::search::files(st, &q, &v);
+                    self.check_result_menu();
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -2343,8 +2344,19 @@ impl App {
         if q.trim().is_empty() {
             return;
         }
-        self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        let selected = self.st.results.get(self.st.selected).map(Hit::key);
+        let results = crate::search::refresh(&self.st, &q, &self.st.results);
+        crate::search::replace(&mut self.st, results, selected);
+        self.check_result_menu();
+    }
+    pub fn check_result_menu(&mut self) {
+        if let Some(What::Menu(Menu::ResultActions(key))) = self.shown.menu.as_ref().map(|m| &m.what) {
+            if key.hit(&self.st).is_none() {
+                self.leave_menu()
+            } else {
+                self.dirty |= topic::VIEW;
+            }
+        }
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -3743,7 +3755,7 @@ impl App {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
-            crate::search::pins_changed(&mut self.st);
+            self.dirty |= topic::SEARCH | topic::VIEW;
         }
         if was.bar.adapter != now.bar.adapter {
             self.st.traffic.clear();

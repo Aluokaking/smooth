@@ -62,7 +62,7 @@ impl Habits {
         // What was once chosen for exactly these letters says more than what was chosen for others.
         let exact = self.picks.iter().any(|p| p.typed == typed);
         for p in &self.picks {
-            let full = 120 + 90 * (p.times.clamp(1, 3) as i32 - 1);
+            let full = 170 + 65 * (p.times.clamp(1, 3) as i32 - 1);
             let lift = match p.typed == typed {
                 true => full,
                 false if !exact && (p.typed.starts_with(&typed) || typed.starts_with(&p.typed)) => full / 2,
@@ -86,9 +86,9 @@ mod tests {
         let mut h = Habits::default();
         assert_eq!(lift(&h, "google", "chrome"), 0);
         h.learn("Google", "chrome", 1);
-        assert_eq!((lift(&h, "google", "chrome"), lift(&h, "google", "drive")), (120, 0));
+        assert_eq!((lift(&h, "google", "chrome"), lift(&h, "google", "drive")), (170, 0));
         // Fewer letters or more of them: probably the same wish, but less surely.
-        assert_eq!((lift(&h, "goo", "chrome"), lift(&h, "google c", "chrome"), lift(&h, "gimp", "chrome")), (60, 60, 0));
+        assert_eq!((lift(&h, "goo", "chrome"), lift(&h, "google c", "chrome"), lift(&h, "gimp", "chrome")), (85, 85, 0));
         (2..5).for_each(|t| h.learn(" GOOGLE ", "chrome", t));
         assert_eq!(lift(&h, "google", "chrome"), 300);
     }
@@ -108,7 +108,7 @@ mod tests {
     fn it_does_not_grow_without_end() {
         let mut h = Habits::default();
         (0..MOST as i64 + 50).for_each(|t| h.learn(&format!("q{t}"), "x", t));
-        assert_eq!((lift(&h, "q0", "x"), lift(&h, &format!("q{}", MOST + 49), "x")), (0, 120));
+        assert_eq!((lift(&h, "q0", "x"), lift(&h, &format!("q{}", MOST + 49), "x")), (0, 170));
         for typed in ["", "  ", &"q".repeat(LONGEST + 1)] {
             h.learn(typed, "x", 999);
         }

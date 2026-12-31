@@ -270,6 +270,7 @@ Pin to Start = Fest til Start
 Folder = Mappe
 File = Fil
 Show in folder = Vis i mappe
+Copy result = Kopier resultat
 Copy the path = Kopier banen
 Remove from the list = Fjern fra listen
 Open file location = Åpne filplassering

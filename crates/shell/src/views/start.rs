@@ -117,7 +117,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
+        let list = st.results.iter().take(ROWS).map(|h| CARD + h.actions(st).len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     rest(st, ctx)
@@ -456,7 +456,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         if i == st.selected {
             ui.out.ring = Some((q, 13.0));
         }
-        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
+        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(h.key()));
         s.role = Role::Radio(i == st.selected);
         s.alt = match (&h.act, &h.icon) {
             (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
@@ -489,8 +489,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
-    for (gl, l, act) in &h.more {
+    ui.button(side.cut_top(36.0), None, h.primary(), Kind::Primary, Act::Result(h.key()));
+    for (gl, l, act) in &h.actions(st) {
         if side.h < LINE {
             break;
         }
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());
-        st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into_iter().collect();
         let top = pins_height(&st, usize::MAX) + HEADING;
         assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
         st.cfg.search.apps_as = AppsAs::List;

@@ -270,6 +270,7 @@ Pin to Start = ปักหมุดไว้ที่เมนูเริ่�
 Folder = โฟลเดอร์
 File = ไฟล์
 Show in folder = แสดงในโฟลเดอร์
+Copy result = คัดลอกผลลัพธ์
 Copy the path = คัดลอกเส้นทาง
 Remove from the list = เอาออกจากรายการ
 Open file location = เปิดตำแหน่งไฟล์

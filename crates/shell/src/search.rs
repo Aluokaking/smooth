@@ -68,7 +68,7 @@ pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
 }
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, score }
 }
 
 /// The AppsFolder display language can differ from the shell's language.
@@ -85,12 +85,68 @@ fn chinese_name(id: &str) -> Option<&'static str> {
     }
 }
 
-fn app_hit(st: &State, app: &App, title: &str, score: i32) -> Hit {
+struct IndexedApp {
+    key: search::AppKey,
+    translated: Option<(&'static str, search::AppKey)>,
+    auxiliary: bool,
+    name: String,
+    target: String,
+}
+
+/// Invalidate the index even on in-place changes (uninstall, preview data).
+#[derive(Default)]
+pub struct Catalog {
+    apps: Vec<App>,
+    index: std::cell::OnceCell<Vec<IndexedApp>>,
+}
+impl std::ops::Deref for Catalog {
+    type Target = Vec<App>;
+    fn deref(&self) -> &Self::Target {
+        &self.apps
+    }
+}
+impl std::ops::DerefMut for Catalog {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.index.take();
+        &mut self.apps
+    }
+}
+impl From<Vec<App>> for Catalog {
+    fn from(apps: Vec<App>) -> Self {
+        let catalog = Self { apps, index: Default::default() };
+        catalog.index();
+        catalog
+    }
+}
+impl FromIterator<App> for Catalog {
+    fn from_iter<I: IntoIterator<Item = App>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
+impl Catalog {
+    fn index(&self) -> &[IndexedApp] {
+        self.index.get_or_init(|| {
+            self.apps
+                .iter()
+                .map(|a| {
+                    let target = if a.shared { "" } else { &a.target };
+                    IndexedApp {
+                        key: search::AppKey::new(&a.name, target, &a.id),
+                        translated: chinese_name(&a.id).filter(|&n| n != a.name).map(|n| (n, search::AppKey::new(n, "", ""))),
+                        auxiliary: auxiliary(&a.name, &a.target),
+                        name: a.name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase(),
+                        target: target.trim().trim_matches('"').replace('/', "\\").to_lowercase(),
+                    }
+                })
+                .collect()
+        })
+    }
+}
+
+fn app_hit(app: &App, title: &str, score: i32) -> Hit {
     let id = app.id.as_str();
     let game = id.starts_with("steam:");
-    let mut h = hit(title, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
-    h.more = app_actions(st, id, Some(app)).concat();
-    h
+    hit(title, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score)
 }
 /// Where the program of an app is.
 pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
@@ -135,18 +191,55 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
     };
     [run, v, gone]
 }
-/// After something was pinned or unpinned, with the results still on the screen.
-pub fn pins_changed(st: &mut State) {
-    let more: Vec<_> = st.results.iter().map(|h| if let Act::Launch(id) = &h.act { Some(with_app(st, id).concat()) } else { None }).collect();
-    for (h, more) in st.results.iter_mut().zip(more) {
-        h.more = more.unwrap_or(std::mem::take(&mut h.more));
+impl Hit {
+    pub fn key(&self) -> ResultKey {
+        match (&self.act, &self.icon) {
+            (Act::Launch(id), _) => ResultKey::App(id.clone()),
+            (_, IconRef::File(p)) => ResultKey::File(p.to_lowercase()),
+            (Act::Window(hwnd), _) => ResultKey::Window(*hwnd),
+            (Act::Copy(value), _) => ResultKey::Value(value.clone()),
+            (Act::Url(url), _) => ResultKey::Url(url.clone()),
+            _ => ResultKey::Command(self.title.clone()),
+        }
     }
+    pub fn primary(&self) -> &'static str {
+        if matches!(self.act, Act::Copy(_)) {
+            tr("Copy result")
+        } else {
+            tr("Open")
+        }
+    }
+    pub fn actions(&self, st: &State) -> Vec<(char, &'static str, Act)> {
+        match (&self.act, &self.icon) {
+            (Act::Launch(id), _) => with_app(st, id).concat(),
+            (_, IconRef::File(p)) => vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone())), (g::COPY, tr("Copy the path"), Act::Copy(p.clone()))],
+            _ => vec![],
+        }
+    }
+}
+impl ResultKey {
+    pub fn position(&self, hits: &[Hit]) -> Option<usize> {
+        hits.iter().position(|h| match (self, &h.act, &h.icon) {
+            (Self::App(key), Act::Launch(id), _) => key == id,
+            (Self::File(key), _, IconRef::File(path)) => key.eq_ignore_ascii_case(path) || *key == path.to_lowercase(),
+            (Self::Window(key), Act::Window(hwnd), _) => key == hwnd,
+            (Self::Value(key), Act::Copy(value), _) => key == value,
+            (Self::Url(key), Act::Url(url), _) => key == url && !matches!(&h.icon, IconRef::File(_)),
+            (Self::Command(_), _, _) => h.key() == *self,
+            _ => false,
+        })
+    }
+    pub fn hit<'a>(&self, st: &'a State) -> Option<&'a Hit> {
+        self.position(&st.results).map(|i| &st.results[i])
+    }
+}
+pub fn replace(st: &mut State, results: Vec<Hit>, selected: Option<ResultKey>) {
+    st.selected = selected.and_then(|k| k.position(&results)).unwrap_or(0);
+    st.results = results;
 }
 pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
-    h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
-    h
+    hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60)
 }
 
 /// Suppress installer utilities and documentation in search only. Keep the full
@@ -174,13 +267,13 @@ fn recent(st: &State, q: &str, v: &mut Vec<Hit>) {
 }
 
 pub fn files(st: &mut State, q: &str, indexed: &[smooth_platform::files::Hit]) {
+    let selected = st.results.get(st.selected).map(Hit::key);
     let mut results = std::mem::take(&mut st.results);
     results.retain(|h| !matches!(h.icon, IconRef::File(_)));
     recent(st, q, &mut results);
     results.extend(indexed.iter().map(file_hit));
     sort(&mut results);
-    st.selected = st.selected.min(results.len().saturating_sub(1));
-    st.results = results;
+    replace(st, results, selected);
 }
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
@@ -199,6 +292,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
         };
         v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));
+    } else if let Some((x, unit)) = calc::convert(q, comma, smooth_platform::util::thousand_points()) {
+        let value = calc::show(x, comma);
+        v.push(hit(&format!("{value} {unit}"), q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(value), 1000));
     } else if let Some(x) = calc::eval(q, comma, smooth_platform::util::thousand_points()) {
         let s = calc::show(x, comma);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
@@ -216,37 +312,43 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let score = |name: &str| search::score(q, name).max(mistaken(name));
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
-    let aliases = search::app_aliases(q);
+    let query = search::AppQuery::new(q, other.as_deref());
     let pinyin = search::pinyin(q);
     let mut matches = Vec::new();
     let mut pinyin_app = false;
-    for a in &st.apps {
-        let alias = chinese_name(&a.id).filter(|&name| name != a.name);
-        let translated = alias.and_then(|name| pinyin(name).max(search::score_exact(q, name)));
-        let phonetic = pinyin(&a.name);
-        let literal = score(&a.name).max(search::program_score(q, &a.target)).max(aliases(&a.name, &a.target, &a.id));
-        let title = if translated > literal.max(phonetic) { alias.unwrap_or(&a.name) } else { &a.name };
-        if let Some(s) = literal.max(phonetic).max(translated) {
-            // Something already open or pinned is more likely to be meant.
+    for (a, entry) in st.apps.iter().zip(st.apps.index()) {
+        if entry.auxiliary && !a.name.eq_ignore_ascii_case(q) {
+            continue;
+        }
+        let translated = entry.translated.as_ref().and_then(|(_, key)| query.exact(key));
+        let phonetic = query.phonetic(&entry.key);
+        let literal = query.literal(&entry.key, &a.id).max((!a.shared).then(|| search::program_score(q, &a.target)).flatten());
+        let (title, name) = match &entry.translated {
+            Some((title, _)) if translated > literal.max(phonetic) => (*title, *title),
+            _ => (a.name.as_str(), entry.name.as_str()),
+        };
+        if let Some(mut s) = literal.max(phonetic).max(translated) {
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            if !auxiliary(&a.name, &a.target) || a.name.eq_ignore_ascii_case(q) {
-                pinyin_app |= phonetic.is_some();
-                matches.push((a, title, s + known + habit(&a.id)));
+            pinyin_app |= phonetic.is_some();
+            let lift = habit(&a.id);
+            // An explicit choice of a phonetic match competes with a product
+            // alias on the next identical query, even for two initials.
+            if phonetic.is_some() && lift >= 170 {
+                s = s.max(770)
             }
+            matches.push((a, title, s + known + lift, name, entry.target.as_str()));
         }
     }
     // Prefer the stable, registered AppsFolder ID to a versioned path alias.
-    matches.sort_by_key(|(a, _, rank)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.name.len(), a.id.len()));
+    matches.sort_by_key(|(a, _, rank, ..)| (std::cmp::Reverse(*rank), a.id.starts_with('{'), a.target.is_empty(), a.name.len(), a.id.len()));
     let (mut names, mut targets) = (HashSet::new(), HashSet::new());
-    for (a, title, rank) in matches {
-        let name = title.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-        let target = if a.shared { "" } else { &a.target }.trim().trim_matches('"').replace('/', "\\").to_lowercase();
-        if names.contains(&name) || !target.is_empty() && targets.contains(&target) {
+    for (a, title, rank, name, target) in matches {
+        if names.contains(name) || !target.is_empty() && targets.contains(target) {
             continue;
         }
         names.insert(name);
         targets.insert(target);
-        v.push(app_hit(st, a, title, rank));
+        v.push(app_hit(a, title, rank));
     }
     recent(st, q, &mut v);
     let commands: [(&'static str, char, Act); 18] = [
@@ -367,6 +469,64 @@ mod tests {
         st
     }
     #[test]
+    fn verified_aliases_beat_prefixes_but_not_exact_programs() {
+        let mut st = state();
+        for (name, queries) in [
+            ("哔哩哔哩", &["bl", "bili", "bilibili"][..]),
+            ("微信", &["wx", "weixin", "wechat"]),
+            ("Visual Studio Code", &["vscode", "vsc", "code"]),
+            ("Google Chrome", &["chrome", "谷歌浏览器"]),
+            ("Microsoft Edge", &["edge", "msedge"]),
+            ("JKLink-v3.8", &["jk", "jk link", "jklink"]),
+        ] {
+            st.apps.push(App { name: name.into(), id: name.into(), ..Default::default() });
+            for &q in queries {
+                let other = format!("{q} Studio");
+                st.apps.push(App { name: other.clone(), id: other.clone(), ..Default::default() });
+                assert_eq!(results(&st, q)[0].title, name, "{q}");
+            }
+        }
+        st.habits.learn("bili", "bili Studio", 1);
+        assert_eq!(results(&st, "bili")[0].title, "bili Studio");
+        st.habits = Default::default();
+        st.apps.push(App { name: "Other".into(), id: "other".into(), target: r"C:\Tools\bili.exe".into(), ..Default::default() });
+        assert_eq!(results(&st, "bili")[0].title, "Other");
+        st.apps = vec![App { name: "Reader".into(), id: "other".into(), target: r"C:\WeChat\chrome.exe".into(), shared: true, ..Default::default() }].into();
+        assert!(!["wx", "谷歌浏览器"].iter().any(|q| results(&st, q).iter().any(|h| h.title == "Reader")));
+    }
+    #[test]
+    fn selected_file_and_menu_follow_identity_across_async_updates() {
+        let mut st = state();
+        st.results = results(&st, "note");
+        let file = |name: &str| smooth_platform::files::Hit { name: name.into(), path: format!("C:\\{name}"), folder: false };
+        files(&mut st, "note", &[file("notes.txt")]);
+        let key = ResultKey::File(r"c:\notes.txt".into());
+        st.selected = key.position(&st.results).unwrap();
+        let old = st.selected;
+        files(&mut st, "note", &[file("a"), file("Notes.txt")]);
+        assert_ne!(old, st.selected);
+        assert_eq!(st.results[st.selected].key(), key);
+        assert_eq!(key.hit(&st).unwrap().title, "Notes.txt");
+        files(&mut st, "note", &[]);
+        assert!(key.hit(&st).is_none());
+        let app = st.results[0].key();
+        st.results.reverse();
+        assert_eq!(app.hit(&st).unwrap().title, "Notepad");
+        let mut h = st.results[0].clone();
+        h.act = Act::Window(123);
+        assert_eq!(h.key(), ResultKey::Window(123));
+    }
+    #[test]
+    fn copy_answers_are_keyed_by_value() {
+        let st = state();
+        for (q, title, n) in [("32 f to c", "0 c", "0"), ("2小时 转 分钟", "120 分钟", "120"), ("1 GB to MB", "1000 MB", "1000"), ("2+2", "4", "4")] {
+            let h = &results(&st, q)[0];
+            assert_eq!(h.title, title);
+            assert_eq!(h.key(), ResultKey::Value(n.into()));
+            assert_eq!(h.primary(), "Copy result");
+        }
+    }
+    #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();
         let first = |q: &str| results(&st, q)[0].title.clone();
@@ -415,10 +575,12 @@ mod tests {
     fn a_hit_uses_the_matched_app_for_its_name_and_actions() {
         let st = state();
         let app = App { id: "notes".into(), name: "Notes".into(), target: r"C:\Notes\notes.exe".into(), remove: Remove::Entry(Default::default()), ..Default::default() };
-        let h = app_hit(&st, &app, &app.name, 100);
+        let h = app_hit(&app, &app.name, 100);
+        let mut st = st;
+        st.apps.push(app.clone());
         assert_eq!(h.title, app.name);
-        assert!(h.more.iter().any(|m| matches!(&m.2, Act::Reveal(path) if path == &app.target)));
-        assert!(h.more.iter().any(|m| matches!(&m.2, Act::Open(What::Menu(Menu::Uninstall(id))) if id == &app.id)));
+        assert!(h.actions(&st).iter().any(|m| matches!(&m.2, Act::Reveal(path) if path == &app.target)));
+        assert!(h.actions(&st).iter().any(|m| matches!(&m.2, Act::Open(What::Menu(Menu::Uninstall(id))) if id == &app.id)));
     }
     #[test]
     fn what_was_chosen_before_comes_first() {
@@ -522,7 +684,9 @@ mod tests {
         st.habits.learn("wx", "repair", 1);
         assert_eq!(results(&st, "wx")[0].title, "维修");
         st.apps.push(App { id: "wx".into(), name: "WX Editor".into(), ..Default::default() });
-        assert_eq!(results(&st, "wx")[0].title, "WX Editor");
+        assert_eq!(results(&st, "wx")[0].title, "维修");
+        st.habits = Default::default();
+        assert_eq!(results(&st, "wx")[0].title, "微信");
     }
     #[test]
     fn windows_english_display_names_still_answer_to_chinese_queries() {
@@ -613,7 +777,8 @@ mod tests {
             app("AI  录音笔", "voice", ""),
             app("AI 录音笔", "voice2", ""),
             app("AI Studio", "studio", ""),
-        ];
+        ]
+        .into();
         let apps = |q: &str| results(&st, q).into_iter().filter_map(|h| if let Act::Launch(id) = h.act { Some(id) } else { None }).collect::<Vec<_>>();
         assert_eq!(apps("edge"), ["MSEdge"]);
         assert_eq!(apps("录音笔").len(), 1);
@@ -650,21 +815,18 @@ mod tests {
     fn pinning_from_the_results_can_be_taken_back() {
         let mut st = state();
         st.results = results(&st, "notep");
-        let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
+        let can = |st: &State, on: bool| st.results[0].actions(st).iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
         assert!(can(&st, true) && !can(&st, false));
         st.cfg.bar.start_pins = Some(smooth_core::start::StartPins::from_bar(&["notepad".into()]));
-        pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         let pins = st.cfg.bar.start_pins.as_mut().unwrap();
         use smooth_core::start::Tile;
         pins.set_pin("notion", true);
         pins.group(&Tile::App("notepad".into()), &Tile::App("notion".into()), "Tools");
-        pins_changed(&mut st);
         assert!(can(&st, false) && !can(&st, true));
         st.cfg.bar.start_pins.as_mut().unwrap().set_pin("notepad", false);
-        pins_changed(&mut st);
         assert!(can(&st, true) && !can(&st, false));
-        assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.more.is_empty()));
+        assert!(st.results.iter().filter(|h| !matches!(h.act, Act::Launch(_))).all(|h| h.actions(&st).is_empty()));
     }
     #[test]
     fn an_app_can_be_found_and_removed() {

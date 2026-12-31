@@ -269,6 +269,7 @@ Pin to Start = Καρφίτσωμα στην Έναρξη
 Folder = Φάκελος
 File = Αρχείο
 Show in folder = Εμφάνιση στον φάκελο
+Copy result = Αντιγραφή αποτελέσματος
 Copy the path = Αντιγραφή διαδρομής
 Remove from the list = Κατάργηση από τη λίστα
 Open file location = Άνοιγμα θέσης αρχείου

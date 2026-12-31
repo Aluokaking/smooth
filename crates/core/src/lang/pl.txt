@@ -264,6 +264,7 @@ Pin to Start = Przypnij do Startu
 Folder = Folder
 File = Plik
 Show in folder = Pokaż w folderze
+Copy result = Kopiuj wynik
 Copy the path = Kopiuj ścieżkę
 Remove from the list = Usuń z listy
 Open file location = Otwórz lokalizację pliku

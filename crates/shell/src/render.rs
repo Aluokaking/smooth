@@ -1005,7 +1005,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app("MSEdge", "Microsoft Edge", ""),
         app("Notes", "Notes", ""),
         app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings", ""),
-    ];
+    ]
+    .into();
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();

@@ -273,6 +273,7 @@ Pin to Start = Ancora a Inici
 Folder = Carpeta
 File = Fitxer
 Show in folder = Mostra a la carpeta
+Copy result = Copia el resultat
 Copy the path = Copia el camí
 Remove from the list = Treu de la llista
 Open file location = Obre la ubicació del fitxer

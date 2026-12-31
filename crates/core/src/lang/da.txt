@@ -269,6 +269,7 @@ Pin to Start = Fastgør til Start
 Folder = Mappe
 File = Fil
 Show in folder = Vis i mappe
+Copy result = Kopiér resultat
 Copy the path = Kopiér stien
 Remove from the list = Fjern fra listen
 Open file location = Åbn filplacering

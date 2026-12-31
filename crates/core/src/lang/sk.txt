@@ -271,6 +271,7 @@ Pin to Start = Pripnúť na Štart
 Folder = Priečinok
 File = Súbor
 Show in folder = Zobraziť v priečinku
+Copy result = Kopírovať výsledok
 Copy the path = Kopírovať cestu
 Remove from the list = Odstrániť zo zoznamu
 Open file location = Otvoriť umiestnenie súboru

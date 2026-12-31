@@ -272,6 +272,7 @@ Pin to Start = Zakači na meni Start
 Folder = Fascikla
 File = Datoteka
 Show in folder = Prikaži u fascikli
+Copy result = Копирај резултат
 Copy the path = Kopiraj putanju
 Remove from the list = Ukloni sa liste
 Open file location = Otvori lokaciju datoteke

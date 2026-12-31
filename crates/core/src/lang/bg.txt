@@ -272,6 +272,7 @@ Pin to Start = Закачане в „Старт“
 Folder = Папка
 File = Файл
 Show in folder = Показване в папката
+Copy result = Копиране на резултата
 Copy the path = Копиране на пътя
 Remove from the list = Премахване от списъка
 Open file location = Отваряне на местоположението

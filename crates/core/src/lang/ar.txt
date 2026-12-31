@@ -274,6 +274,7 @@ Pin to Start = تثبيت في ابدأ
 Folder = مجلد
 File = ملف
 Show in folder = عرض في المجلد
+Copy result = نسخ النتيجة
 Copy the path = نسخ المسار
 Remove from the list = إزالة من القائمة
 Open file location = فتح موقع الملف

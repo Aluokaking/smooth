@@ -269,6 +269,7 @@ Pin to Start = Başlat’a sabitle
 Folder = Klasör
 File = Dosya
 Show in folder = Klasörde göster
+Copy result = Sonucu kopyala
 Copy the path = Yolu kopyala
 Remove from the list = Listeden kaldır
 Open file location = Dosya konumunu aç

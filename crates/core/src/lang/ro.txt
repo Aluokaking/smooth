@@ -267,6 +267,7 @@ Pin to Start = Fixează în Start
 Folder = Folder
 File = Fișier
 Show in folder = Afișează în folder
+Copy result = Copiază rezultatul
 Copy the path = Copiază calea
 Remove from the list = Elimină din listă
 Open file location = Deschide locația fișierului

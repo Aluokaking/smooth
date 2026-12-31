@@ -272,6 +272,7 @@ Pin to Start = Anclar a Inicio
 Folder = Carpeta
 File = Archivo
 Show in folder = Mostrar en la carpeta
+Copy result = Copiar resultado
 Copy the path = Copiar la ruta
 Remove from the list = Quitar de la lista
 Open file location = Abrir ubicación del archivo

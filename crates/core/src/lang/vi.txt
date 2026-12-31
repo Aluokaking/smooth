@@ -270,6 +270,7 @@ Pin to Start = Ghim vào Start
 Folder = Thư mục
 File = Tệp
 Show in folder = Hiển thị trong thư mục
+Copy result = Sao chép kết quả
 Copy the path = Sao chép đường dẫn
 Remove from the list = Xóa khỏi danh sách
 Open file location = Mở vị trí tệp

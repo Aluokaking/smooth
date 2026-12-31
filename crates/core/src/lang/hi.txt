@@ -265,6 +265,7 @@ Pin to Start = स्टार्ट पर पिन करें
 Folder = फ़ोल्डर
 File = फ़ाइल
 Show in folder = फ़ोल्डर में दिखाएँ
+Copy result = परिणाम कॉपी करें
 Copy the path = पथ कॉपी करें
 Remove from the list = सूची से हटाएँ
 Open file location = फ़ाइल का स्थान खोलें

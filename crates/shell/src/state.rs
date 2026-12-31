@@ -90,7 +90,7 @@ pub enum Menu {
     One(String, isize),
     StartApp(String),
     SpotPower,
-    ResultActions(usize),
+    ResultActions(ResultKey),
     StartFolder(u32),
     /// The letters all apps begin with.
     Letters,
@@ -351,7 +351,7 @@ pub enum Act {
     Field(Field),
     Submit(Field),
     Slide(Slide),
-    Result(usize),
+    Result(ResultKey),
     Session(Session),
     Wifi(bool),
     RefreshWifi,
@@ -426,6 +426,16 @@ pub enum IconRef {
     File(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResultKey {
+    App(String),
+    File(String),
+    Window(isize),
+    Value(String),
+    Url(String),
+    Command(String),
+}
+
 #[derive(Clone)]
 pub struct Hit {
     pub title: String,
@@ -433,8 +443,6 @@ pub struct Hit {
     pub icon: IconRef,
     pub act: Act,
     pub kind: &'static str,
-    /// Further things to do: glyph, name, action.
-    pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
 }
 
@@ -635,7 +643,7 @@ pub struct State {
     /// The file of the picture of the account.
     pub user_picture: Option<String>,
 
-    pub apps: Vec<os::apps::App>,
+    pub apps: crate::search::Catalog,
     pub wins: Vec<os::wins::Win>,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
@@ -899,7 +907,7 @@ impl State {
             user: String::new(),
             fonts: vec![],
             user_picture: None,
-            apps: vec![],
+            apps: Default::default(),
             wins: vec![],
             away: vec![],
             owner: Default::default(),
@@ -1550,7 +1558,7 @@ pub mod tests {
     use super::*;
     fn with(apps: Vec<os::apps::App>) -> State {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        st.apps = apps;
+        st.apps = apps.into();
         st
     }
     #[test]

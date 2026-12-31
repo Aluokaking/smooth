@@ -82,6 +82,84 @@ pub fn show(v: f64, comma: bool) -> String {
     }
 }
 
+/// A value in the requested unit and its label. Use SI for MB/GB and
+/// binary factors only for the explicit IEC spellings MiB/GiB.
+pub fn convert(src: &str, comma: bool, points: bool) -> Option<(f64, String)> {
+    let text = crate::quickadd::narrow(src);
+    let text = text.trim();
+    let (from, to) = if let Some(parts) = text.split_once('转') {
+        parts
+    } else {
+        let pos = text.to_ascii_lowercase().find(" to ")?;
+        (&text[..pos], &text[pos + 4..])
+    };
+    let to = to.trim();
+    let split = from.find(|c: char| !c.is_ascii_digit() && !matches!(c, '+' | '-' | '.' | ',' | ' '))?;
+    let (num, from) = from.split_at(split);
+    let num = num.trim();
+    if !spaced(num) {
+        return None;
+    }
+    let num = match (comma, points) {
+        (false, _) => ungroup(num, ',', '.'),
+        (true, true) => ungroup(num, '.', ','),
+        _ => num.to_string(),
+    };
+    let x = num.replace(' ', "").replace(',', ".").parse::<f64>().ok()?;
+    let (a, scale, zero) = unit(from.trim())?;
+    let (b, factor, offset) = unit(to)?;
+    if a != b {
+        return None;
+    }
+    let v = ((x - zero) * scale) / factor + offset;
+    v.is_finite().then(|| (v, to.to_string()))
+}
+
+#[derive(PartialEq)]
+enum Dimension {
+    Length,
+    Time,
+    Bytes,
+    Temperature,
+    Mass,
+}
+
+fn unit(name: &str) -> Option<(Dimension, f64, f64)> {
+    use Dimension::*;
+    Some(match name {
+        "B" | "字节" => (Bytes, 1., 0.),
+        "kB" | "KB" => (Bytes, 1e3, 0.),
+        "MB" => (Bytes, 1e6, 0.),
+        "GB" => (Bytes, 1e9, 0.),
+        "TB" => (Bytes, 1e12, 0.),
+        "KiB" => (Bytes, 1024., 0.),
+        "MiB" => (Bytes, 1048576., 0.),
+        "GiB" => (Bytes, 1073741824., 0.),
+        "TiB" => (Bytes, 1099511627776., 0.),
+        _ => match name.to_ascii_lowercase().as_str() {
+            "mm" | "毫米" => (Length, 0.001, 0.),
+            "cm" | "厘米" => (Length, 0.01, 0.),
+            "m" | "米" => (Length, 1., 0.),
+            "km" | "千米" | "公里" => (Length, 1000., 0.),
+            "in" | "英寸" => (Length, 0.0254, 0.),
+            "ft" | "英尺" => (Length, 0.3048, 0.),
+            "mi" | "mile" | "miles" | "英里" => (Length, 1609.344, 0.),
+            "ms" | "毫秒" => (Time, 0.001, 0.),
+            "s" | "sec" | "seconds" | "秒" => (Time, 1., 0.),
+            "min" | "minutes" | "分钟" | "分" => (Time, 60., 0.),
+            "h" | "hr" | "hours" | "小时" => (Time, 3600., 0.),
+            "d" | "days" | "天" => (Time, 86400., 0.),
+            "c" | "°c" | "℃" | "摄氏度" => (Temperature, 1., 0.),
+            "f" | "°f" | "℉" | "华氏度" => (Temperature, 5. / 9., 32.),
+            "k" | "开尔文" => (Temperature, 1., 273.15),
+            "g" | "克" => (Mass, 0.001, 0.),
+            "kg" | "千克" | "公斤" => (Mass, 1., 0.),
+            "lb" | "lbs" | "磅" => (Mass, 0.45359237, 0.),
+            _ => return None,
+        },
+    })
+}
+
 struct P {
     c: Vec<char>,
     i: usize,
@@ -229,6 +307,26 @@ impl P {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_conversions_are_dimension_and_locale_aware() {
+        for (q, v) in [
+            ("10 km to mi", 6.2137119224),
+            ("32 f to c", 0.),
+            ("-40°C TO °F", -40.),
+            ("273.15 k to c", 0.),
+            ("1 GB to MB", 1000.),
+            ("1 GiB to MiB", 1024.),
+            ("180厘米 转 米", 1.8),
+            ("２小时转分钟", 120.),
+            ("1,500 g to kg", 1.5),
+        ] {
+            assert!((convert(q, false, false).unwrap().0 - v).abs() < 1e-9, "{q}");
+        }
+        assert_eq!(convert("1,500 km to m", true, true), Some((1500., "m".into())));
+        for q in ["1 km to s", "1 GB to Mb", "1 2 km to ft", "nan c to f", "2027-02-01", "timer 10", "32 f to c extra", "2*3", "to", "2转米"] {
+            assert_eq!(convert(q, false, false), None, "{q}");
+        }
+    }
     #[test]
     fn works() {
         let ok = |s: &str, v: &str| assert_eq!(eval(s, false, false).map(|v| show(v, false)).as_deref(), Some(v), "{s}");

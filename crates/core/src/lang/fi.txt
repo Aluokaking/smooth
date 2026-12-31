@@ -270,6 +270,7 @@ Pin to Start = Kiinnitä aloitusvalikkoon
 Folder = Kansio
 File = Tiedosto
 Show in folder = Näytä kansiossa
+Copy result = Kopioi tulos
 Copy the path = Kopioi polku
 Remove from the list = Poista luettelosta
 Open file location = Avaa tiedostosijainti

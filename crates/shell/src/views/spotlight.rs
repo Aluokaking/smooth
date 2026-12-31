@@ -171,14 +171,10 @@ pub fn body(ui: &mut Ui) {
     ui.out.ring = selected_row(st, a.w);
     for (i, h) in st.results.iter().enumerate() {
         let q = a.cut_top(ROW).inset(0.0, 1.0);
-        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
+        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(h.key()));
         s.role = Role::Radio(i == st.selected);
         s.detail = h.sub.clone();
-        s.alt = match (&h.act, &h.icon) {
-            (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
-            (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
-            _ => Act::None,
-        };
+        s.alt = Act::Open(What::Menu(Menu::ResultActions(h.key())));
         if !ui.p.sees(q) {
             continue;
         }
@@ -214,7 +210,7 @@ mod tests {
         let mut st = state();
         st.field = Some(Field::Search);
         for (query, title) in [("wx", "微信"), ("jk", "JKLink-v3.8"), ("微", "微信")] {
-            st.apps = vec![smooth_platform::apps::App { name: title.into(), id: "app".into(), ..Default::default() }];
+            st.apps = vec![smooth_platform::apps::App { name: title.into(), id: "app".into(), ..Default::default() }].into();
             st.drafts.insert(Field::Search, TextBox::new(query));
             st.results = crate::search::results(&st, query);
             let hint = |st: &State, w| board.draw(st, screen(900.0), (w, 210.0), draw).completion;

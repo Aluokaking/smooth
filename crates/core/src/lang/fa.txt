@@ -274,6 +274,7 @@ Pin to Start = پین به استارت
 Folder = پوشه
 File = فایل
 Show in folder = نمایش در پوشه
+Copy result = کپی نتیجه
 Copy the path = کپی مسیر
 Remove from the list = حذف از فهرست
 Open file location = باز کردن محل فایل

@@ -106,20 +106,36 @@ pub fn score_exact(query: &str, name: &str) -> Option<i32> {
     rank(query, name, false)
 }
 fn rank(query: &str, name: &str, slips: bool) -> Option<i32> {
-    let name = letters(name);
-    let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
-    let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
-    let mut total = 0;
-    let mut any = false;
-    for word in query.split_whitespace() {
-        let q: Vec<char> = plain(word).chars().collect();
-        if q.is_empty() {
-            continue;
-        }
-        any = true;
-        total += word_score(&q, &low, &start).or_else(|| (slips && slipped(&q, &low, &start)).then_some(80))?;
+    let name = Name::new(name);
+    name.rank(&query_words(query), slips)
+}
+
+fn query_words(query: &str) -> Vec<Vec<char>> {
+    query.split_whitespace().map(|s| plain(s).chars().collect::<Vec<_>>()).filter(|w| !w.is_empty()).collect()
+}
+
+struct Name {
+    low: Vec<char>,
+    start: Vec<bool>,
+}
+
+impl Name {
+    fn new(name: &str) -> Self {
+        let name = letters(name);
+        let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
+        let start = (0..low.len())
+            .map(|i| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit()))
+            .collect();
+        Self { low, start }
     }
-    any.then_some(total - (low.len() as i32) / 4)
+    fn rank(&self, words: &[Vec<char>], slips: bool) -> Option<i32> {
+        let start = |i: usize| self.start[i];
+        let mut total = 0;
+        for q in words {
+            total += word_score(q, &self.low, &start).or_else(|| (slips && slipped(q, &self.low, &start)).then_some(80))?;
+        }
+        (!words.is_empty()).then_some(total - (self.low.len() as i32) / 4)
+    }
 }
 
 /// Whether each word of `query` is somewhere in one of the texts.
@@ -152,8 +168,7 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         return best;
     }
     // Initials: "vsc" finds Visual Studio Code.
-    let initials: Vec<char> = (0..low.len()).filter(|&i| low[i].is_alphanumeric() && start(i)).map(|i| low[i]).collect();
-    if n >= 2 && initials.starts_with(q) {
+    if n >= 2 && (0..low.len()).filter(|&i| low[i].is_alphanumeric() && start(i)).map(|i| low[i]).take(n).eq(q.iter().copied()) {
         return Some(500 + n as i32 * 4);
     }
     // Letters in order, starting at a word, without big holes.
@@ -230,25 +245,44 @@ fn syllable(c: char) -> Option<&'static str> {
 /// Latin runs intact (AI录音笔), but allow starting at any Han character.
 /// No typo correction, single-letter guesses or matching inside a syllable.
 pub fn pinyin(query: &str) -> impl Fn(&str) -> Option<i32> {
-    let q: String = query.chars().filter(|c| !c.is_whitespace()).map(|c| c.to_ascii_lowercase()).collect();
-    let eligible = q.len() >= 2 && q.bytes().all(|b| b.is_ascii_alphanumeric()) && q.bytes().any(|b| b.is_ascii_alphabetic());
+    let q = phonetic_query(query);
     move |name| {
-        if !eligible || name.is_ascii() {
+        let q = q.as_deref()?;
+        Reading::new(name)?.score(q)
+    }
+}
+
+fn phonetic_query(query: &str) -> Option<String> {
+    let q: String = query.chars().filter(|c| !c.is_whitespace()).map(|c| c.to_ascii_lowercase()).collect();
+    (q.len() >= 2 && q.bytes().all(|b| b.is_ascii_alphanumeric()) && q.bytes().any(|b| b.is_ascii_alphabetic())).then_some(q)
+}
+
+struct Reading {
+    full: String,
+    initials: String,
+    starts: Vec<(usize, usize)>,
+}
+impl Reading {
+    fn new(name: &str) -> Option<Self> {
+        if name.is_ascii() {
             return None;
         }
         let mut full = String::with_capacity(name.len());
         let mut initials = String::with_capacity(name.len());
         let mut starts = Vec::new();
         let mut prev = ' ';
-        for c in name.chars() {
+        let mut chars = name.chars().peekable();
+        while let Some(c) = chars.next() {
             if c.is_ascii_alphanumeric() {
                 full.push(c.to_ascii_lowercase());
                 initials.push(c.to_ascii_lowercase());
             } else if let Some(s) = syllable(c) {
                 starts.push((full.len(), initials.len()));
-                let s = match (prev, c) {
-                    ('音', '乐' | '樂') => "yue",
-                    ('银' | '銀', '行') => "hang",
+                let s = match (prev, c, chars.peek().copied()) {
+                    ('音', '乐' | '樂', _) => "yue",
+                    ('银' | '銀', '行', _) | (_, '行', Some('业' | '業')) => "hang",
+                    (_, '重', Some('庆' | '慶')) => "chong",
+                    (_, '长' | '長', Some('沙' | '安')) => "chang",
                     _ => s,
                 };
                 full.push_str(s);
@@ -259,55 +293,110 @@ pub fn pinyin(query: &str) -> impl Fn(&str) -> Option<i32> {
             }
             prev = c;
         }
-        let &(first, _) = starts.first()?;
-        // A doubled name is commonly shortened to one complete half (哔哩).
-        // Put that abbreviation above a secondary word in a longer title,
-        // keeping literal app prefixes and program names ahead of it.
-        if first == 0 && [full.as_str(), initials.as_str()].iter().any(|s| s.strip_prefix(&q) == Some(q.as_str())) {
+        (!starts.is_empty()).then_some(Self { full, initials, starts })
+    }
+    fn score(&self, q: &str) -> Option<i32> {
+        let first = self.starts[0].0;
+        if first == 0 && [&self.full, &self.initials].iter().any(|s| s.strip_prefix(q) == Some(q)) {
             return Some(645);
         }
-        let rank = |s: &str, base| s.starts_with(&q).then_some(base + if s == q { 30 } else { 0 });
-        // A match wholly in the Latin prefix already has a literal score.
-        let whole = (q.len() > first).then(|| rank(&full, 400).max(rank(&initials, 395))).flatten();
-        whole.or_else(|| starts.into_iter().find_map(|(f, i)| rank(&full[f..], 355).max(rank(&initials[i..], 350))))
+        let rank = |s: &str, base| s.starts_with(q).then_some(base + if s == q { 30 } else { 0 });
+        let whole = (q.len() > first).then(|| rank(&self.full, 400).max(rank(&self.initials, 395))).flatten();
+        whole.or_else(|| self.starts.iter().find_map(|&(f, i)| rank(&self.full[f..], 355).max(rank(&self.initials[i..], 350))))
     }
 }
 
-/// Additional app matches only. Keep literal names and program names ahead of
-/// compact spellings, and leave commands, files and the window switcher alone.
-pub fn app_aliases(query: &str) -> impl Fn(&str, &str, &str) -> Option<i32> {
-    fn compact(s: &str) -> String {
-        let mut text = plain(s);
-        text.retain(char::is_alphanumeric);
-        text
+fn compact(s: &str) -> String {
+    let mut text = plain(s);
+    text.retain(char::is_alphanumeric);
+    text
+}
+
+/// Recognise whole display names, registered IDs or executable stems. Never
+/// infer a product from a folder, a shared browser executable or a prefix.
+fn aliases(name: &str, id: &str, stem: &str) -> &'static [&'static str] {
+    let jk = |s: &str| s == "jklink" || s.strip_prefix("jklinkv").is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+    match name {
+        "哔哩哔哩" | "嗶哩嗶哩" | "bilibili" | "bilibilipc" => &["bili", "bl", "bilibili"],
+        "微信" | "wechat" | "weixin" => &["wx", "wechat", "weixin"],
+        "visualstudiocode" | "vscode" => &["vscode", "vsc", "code"],
+        "googlechrome" | "谷歌浏览器" => &["chrome", "谷歌浏览器"],
+        "microsoftedge" => &["edge", "msedge"],
+        _ if jk(name) || jk(stem) => &["jk", "jklink"],
+        _ if id.eq_ignore_ascii_case("BiliBiliPC") || matches!(stem, "bilibili" | "哔哩哔哩") => &["bili", "bl", "bilibili"],
+        _ if matches!(stem, "wechat" | "weixin") => &["wx", "wechat", "weixin"],
+        _ if id.eq_ignore_ascii_case("Microsoft.VisualStudioCode") || stem == "code" => &["vscode", "vsc", "code"],
+        _ if id.eq_ignore_ascii_case("Chrome") || stem == "chrome" => &["chrome", "谷歌浏览器"],
+        _ if id.eq_ignore_ascii_case("MSEdge") || stem == "msedge" => &["edge", "msedge"],
+        _ => &[],
     }
-    let words: Vec<_> = query.split_whitespace().map(compact).filter(|w| !w.is_empty()).collect();
-    let q = words.concat();
-    let eligible = q.chars().count() >= 2 && query.chars().all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '_' | '.'));
-    move |name, target, id| {
-        if !eligible {
+}
+
+pub struct AppKey {
+    name: Name,
+    compact: String,
+    stem: String,
+    aliases: &'static [&'static str],
+    reading: Option<Reading>,
+}
+
+impl AppKey {
+    pub fn new(name: &str, target: &str, id: &str) -> Self {
+        let key = compact(name);
+        let stem = program(target).map(|(stem, _)| compact(stem)).unwrap_or_default();
+        Self { name: Name::new(name), aliases: aliases(&key, id, &stem), compact: key, stem, reading: Reading::new(name) }
+    }
+}
+
+pub struct AppQuery {
+    words: Vec<Vec<char>>,
+    mistaken: Option<Vec<Vec<char>>>,
+    phonetic: Option<String>,
+    pieces: Vec<String>,
+    compact: String,
+}
+
+impl AppQuery {
+    pub fn new(query: &str, other: Option<&str>) -> Self {
+        let pieces: Vec<_> = query.split_whitespace().map(compact).filter(|w| !w.is_empty()).collect();
+        let mut key = pieces.concat();
+        if key.chars().count() < 2 || !query.chars().all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '-' | '_' | '.')) {
+            key.clear();
+        }
+        Self { words: query_words(query), mistaken: other.map(query_words), phonetic: phonetic_query(query), pieces, compact: key }
+    }
+    pub fn phonetic(&self, key: &AppKey) -> Option<i32> {
+        key.reading.as_ref()?.score(self.phonetic.as_deref()?)
+    }
+    pub fn exact(&self, key: &AppKey) -> Option<i32> {
+        key.name.rank(&self.words, false).max(self.phonetic(key))
+    }
+    pub fn literal(&self, key: &AppKey, id: &str) -> Option<i32> {
+        let other = self.mistaken.as_ref().and_then(|q| key.name.rank(q, false)).map(|s| s - 90);
+        key.name.rank(&self.words, true).max(other).max(self.alias(key, id))
+    }
+    fn alias(&self, key: &AppKey, id: &str) -> Option<i32> {
+        let q = self.compact.as_str();
+        if q.is_empty() {
             return None;
         }
-        let name = compact(name);
-        if name == q {
+        if key.compact == q {
             return Some(960);
         }
-        if name.starts_with(&q) {
+        if key.aliases.contains(&q) {
+            // Literal ranking sums scores across query words (e.g. "jk link").
+            return Some(910 * self.words.len() as i32);
+        }
+        if key.compact.starts_with(q) {
             return Some(760);
         }
-        // A localised app can have a Latin Windows identity. Exclude paths, GUIDs
-        // and qualified shell ids so their publisher or folder cannot match.
-        if q.len() >= 3 && id.bytes().all(|b| b.is_ascii_alphanumeric()) && id.get(..q.len()).is_some_and(|s| s.eq_ignore_ascii_case(&q)) {
-            return Some(450);
-        }
-        let stem = program(target).map(|(stem, _)| compact(stem)).unwrap_or_default();
-        if stem == q {
+        if key.stem == q {
             return Some(930);
         }
-        if name.contains(&q) || stem.contains(&q) || words.len() > 1 && words.iter().all(|w| name.contains(w) || stem.contains(w)) {
-            return Some(270);
+        if q.len() >= 3 && id.bytes().all(|b| b.is_ascii_alphanumeric()) && id.get(..q.len()).is_some_and(|s| s.eq_ignore_ascii_case(q)) {
+            return Some(450);
         }
-        None
+        (key.compact.contains(q) || key.stem.contains(q) || self.pieces.len() > 1 && self.pieces.iter().all(|w| key.compact.contains(w) || key.stem.contains(w))).then_some(270)
     }
 }
 
@@ -392,6 +481,10 @@ mod tests {
             ("计算器", &["jsq", "jisuanqi"]),
             ("设置", &["sz", "shezhi"]),
             ("銀行", &["yh", "yinhang"]),
+            ("重庆地图", &["chongqing", "cq"]),
+            ("长沙", &["changsha", "cs"]),
+            ("长安", &["changan", "ca"]),
+            ("金融行业", &["hangye", "hy"]),
         ] {
             for &q in queries {
                 assert!(pinyin(q)(name).is_some(), "{q} → {name}");

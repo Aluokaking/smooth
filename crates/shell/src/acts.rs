@@ -486,8 +486,8 @@ impl App {
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
-            Act::Result(i) => {
-                if let Some(h) = self.st.results.get(i).cloned() {
+            Act::Result(key) => {
+                if let Some(h) = key.hit(&self.st).cloned() {
                     self.chose(&h);
                     self.act(h.act, at);
                 }

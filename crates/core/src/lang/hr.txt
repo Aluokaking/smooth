@@ -272,6 +272,7 @@ Pin to Start = Prikvači na Start
 Folder = Mapa
 File = Datoteka
 Show in folder = Prikaži u mapi
+Copy result = Kopiraj rezultat
 Copy the path = Kopiraj put
 Remove from the list = Ukloni s popisa
 Open file location = Otvori lokaciju datoteke

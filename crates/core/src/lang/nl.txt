@@ -270,6 +270,7 @@ Pin to Start = Vastmaken aan Start
 Folder = Map
 File = Bestand
 Show in folder = In map weergeven
+Copy result = Resultaat kopiëren
 Copy the path = Pad kopiëren
 Remove from the list = Uit de lijst verwijderen
 Open file location = Bestandslocatie openen

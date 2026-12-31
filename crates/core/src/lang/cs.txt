@@ -265,6 +265,7 @@ Pin to Start = Připnout do Startu
 Folder = Složka
 File = Soubor
 Show in folder = Zobrazit ve složce
+Copy result = Kopírovat výsledek
 Copy the path = Kopírovat cestu
 Remove from the list = Odebrat ze seznamu
 Open file location = Otevřít umístění souboru

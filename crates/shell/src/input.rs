@@ -829,7 +829,8 @@ impl App {
                     }
                     Button::Right => {
                         // The menu is about this one, so the card next to the results should be too.
-                        if let Act::Result(i) = spot.act {
+                        if let Act::Result(key) = &spot.act {
+                            let Some(i) = key.position(&self.st.results) else { return };
                             self.st.selected = i;
                             self.dirty |= topic::SEARCH;
                         }
@@ -1425,6 +1426,7 @@ impl App {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.reveal = self.st.spotlight();
+                self.check_result_menu();
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -1515,7 +1517,10 @@ impl App {
                     let hit = self.st.results.get(self.st.selected).cloned();
                     if let Some(h) = hit {
                         self.chose(&h);
-                        let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
+                        let admin = match &h.act {
+                            Act::Launch(id) if ctrl && !id.starts_with("steam:") => Some(Act::Admin(id.clone())),
+                            _ => None,
+                        };
                         self.act(admin.unwrap_or(h.act), self.keyboard());
                     }
                 } else if let Some(f) = self.st.field {
@@ -1591,13 +1596,19 @@ impl App {
             if !on || self.focus.is_none() && !self.st.drafts.get(&Field::Search).is_some_and(at_end) {
                 return false;
             }
-            let Some(p) = order.into_iter().find(|p| s.page.spot(*p).is_some_and(|spot| matches!(spot.act, Act::Result(i) if i == self.st.selected))) else { return false };
+            let focused = self.focus.filter(|f| f.1 == slot).and_then(|f| s.page.spot(f.2)).map(|s| &s.act);
+            let Some(key) = result_target(focused, self.st.results.get(self.st.selected)) else { return false };
+            let Some(index) = key.position(&self.st.results) else { return false };
+            let Some(p) = order.into_iter().find(|p| s.page.spot(*p).is_some_and(|spot| matches!(&spot.act, Act::Result(k) if k==&key))) else { return false };
             let Some((_, r)) = self.screens[n].spot(slot, p) else { return false };
             let x = if self.st.rtl { r.x } else { r.right() };
-            self.open_menu(What::Menu(Menu::ResultActions(self.st.selected)), self.screens[n].m.id, x, r.y);
+            self.st.selected = index;
+            self.dirty |= topic::SEARCH;
+            self.open_menu(What::Menu(Menu::ResultActions(key)), self.screens[n].m.id, x, r.y);
             return true;
         }
-        let open = order.iter().position(|p| s.page.spot(*p).is_some_and(|spot| opens_result(&spot.act, spot.role, self.st.selected)));
+        let Some(selected) = self.st.results.get(self.st.selected).map(Hit::key) else { return false };
+        let open = order.iter().position(|p| s.page.spot(*p).is_some_and(|spot| opens_result(&spot.act, spot.role, &selected)));
         let Some(open) = open else { return false };
         let focus = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2));
         if on {
@@ -1700,6 +1711,12 @@ impl App {
     }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {
         let act = self.screens[n].spot(slot, p).map(|s| s.0.act.clone());
+        if let Some(Act::Result(key)) = &act {
+            if let Some(i) = key.position(&self.st.results) {
+                self.st.selected = i;
+                self.dirty |= topic::SEARCH;
+            }
+        }
         if let Some(Act::Field(f)) = act {
             // A field shows its own caret.
             self.show_focus(None);
@@ -2418,8 +2435,15 @@ fn at_end(t: &TextBox) -> bool {
 }
 
 /// The result and the button that opens it have the same action, but different roles.
-fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
-    role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
+fn result_target(focused: Option<&Act>, selected: Option<&Hit>) -> Option<ResultKey> {
+    match focused {
+        Some(Act::Result(key)) => Some(key.clone()),
+        None => selected.map(Hit::key),
+        _ => None,
+    }
+}
+fn opens_result(act: &Act, role: Role, selected: &ResultKey) -> bool {
+    role == Role::Button && matches!(act, Act::Result(i) if i == selected)
 }
 
 /// A click beside the switcher only closes it, on the bar too.
@@ -2496,9 +2520,14 @@ mod tests {
         assert!(!at_end(&t));
         t.go(Move::End, true);
         assert!(!at_end(&t));
-        assert!(!opens_result(&Act::Result(1), Role::Radio(true), 1));
-        assert!(!opens_result(&Act::Result(0), Role::Button, 1));
-        assert!(opens_result(&Act::Result(1), Role::Button, 1));
+        let key = ResultKey::App("x".into());
+        let row = Act::Result(key.clone());
+        assert!(!opens_result(&row, Role::Radio(true), &key));
+        assert!(!opens_result(&row, Role::Button, &ResultKey::Window(1)));
+        assert!(opens_result(&row, Role::Button, &key));
+        let other = crate::search::file_hit(&smooth_platform::files::Hit { name: "y".into(), path: "y".into(), folder: false });
+        assert_eq!(result_target(Some(&row), Some(&other)), Some(key));
+        assert_eq!(result_target(None, Some(&other)), Some(other.key()));
     }
 
     #[test]
