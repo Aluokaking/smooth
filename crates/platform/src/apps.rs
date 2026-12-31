@@ -5,6 +5,7 @@ use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::{Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
@@ -981,7 +982,7 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
 enum Source {
     Dir(HANDLE),
     /// Files come and go there all day, so only shortcuts and programs are news.
-    Desktop(HANDLE, PathBuf, Vec<PathBuf>),
+    Desktop(HANDLE, PathBuf, Vec<PathBuf>, Option<Instant>),
     Reg(HKEY, HANDLE),
 }
 impl Source {
@@ -991,7 +992,7 @@ impl Source {
     fn desktop(path: PathBuf) -> Option<Source> {
         let h = Source::changes(&path, true)?;
         let there = app_files(&path, Location::Desktop, &[]);
-        Some(Source::Desktop(h, path, there))
+        Some(Source::Desktop(h, path, there, None))
     }
     fn changes(path: &Path, subtree: bool) -> Option<HANDLE> {
         let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
@@ -1016,9 +1017,28 @@ impl Source {
     }
     /// Has something happened that matters?
     fn news(&mut self) -> bool {
-        let Source::Desktop(_, path, was) = self else { return true };
+        let Source::Desktop(_, path, was, _) = self else { return true };
         let now = app_files(path, Location::Desktop, &[]);
         std::mem::replace(was, now) != *was
+    }
+    /// Rearm immediately, but walk a desktop tree only after a quiet period.
+    fn changed(&mut self, now: Instant) -> bool {
+        if let Source::Desktop(_, _, _, due) = self {
+            *due = Some(now + Duration::from_millis(350));
+            false
+        } else {
+            true
+        }
+    }
+    fn due(&mut self, now: Instant) -> (bool, u32) {
+        let Source::Desktop(_, _, _, Some(at)) = self else { return (false, INFINITE) };
+        if *at > now {
+            return (false, at.duration_since(now).as_millis() as u32 + 1);
+        }
+        if let Source::Desktop(_, _, _, due) = self {
+            *due = None
+        }
+        (self.news(), INFINITE)
     }
     fn arm(&self) -> bool {
         unsafe {
@@ -1059,12 +1079,27 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
         if let Some(s) = stop {
             handles.push(s);
         }
-        let r = unsafe { WaitForMultipleObjects(&handles, false, INFINITE) };
+        let now = Instant::now();
+        let mut timeout = INFINITE;
+        let mut changed = false;
+        for s in &mut sources {
+            let (news, wait) = s.due(now);
+            changed |= news;
+            timeout = timeout.min(wait);
+        }
+        if changed {
+            post(());
+        }
+        let r = unsafe { WaitForMultipleObjects(&handles, false, timeout) };
+        if r == WAIT_TIMEOUT {
+            continue;
+        }
         let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
         if i >= sources.len() {
             break;
         }
-        let (goes_on, news) = (sources[i].arm(), sources[i].news());
+        let goes_on = sources[i].arm();
+        let news = !goes_on || sources[i].changed(Instant::now());
         if !goes_on {
             sources.remove(i);
         }
@@ -1232,6 +1267,23 @@ mod tests {
             assert!(!starts_a_game(&format!("[InternetShortcut]\nURL={other}")), "{other}");
         }
         assert!(!starts_a_game("BASEURL=game://x"));
+    }
+    #[test]
+    fn desktop_bursts_restart_one_quiet_period_before_enumeration() {
+        let dir = std::env::temp_dir().join(format!("smooth-debounce-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Source::desktop(dir.clone()).unwrap();
+        let at = Instant::now();
+        std::fs::write(dir.join("one.exe"), "").unwrap();
+        for ms in [0, 100, 300] {
+            assert!(!s.changed(at + Duration::from_millis(ms)));
+        }
+        let (news, wait) = s.due(at + Duration::from_millis(500));
+        assert!(!news && (150..=151).contains(&wait));
+        assert_eq!(s.due(at + Duration::from_millis(650)), (true, INFINITE));
+        assert_eq!(s.due(at + Duration::from_secs(1)), (false, INFINITE));
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn other_files_on_the_desktop_are_no_news() {

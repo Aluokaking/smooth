@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -39,6 +39,16 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+fn record_answer(u: &mut Update, answer: Answer, now: i64) -> bool {
+    u.release = match answer {
+        Answer::Newest(release) => Some(release),
+        Answer::Nothing => None,
+        Answer::Silence => return false,
+    };
+    u.looked = Some(now);
+    true
+}
 
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
 fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
@@ -404,6 +414,7 @@ pub struct App {
     /// One of our own events that was just written down, to scroll to.
     pub written: Option<usize>,
     apps_at: Option<Instant>,
+    scans: jobs::AppScans,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
     /// When the settings file was written that we know.
@@ -569,6 +580,7 @@ impl App {
             reveal: false,
             written: None,
             apps_at: None,
+            scans: Default::default(),
             apps_again: vec![],
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
@@ -1779,31 +1791,38 @@ impl App {
                 });
                 self.say(tr("The pins are in Start now"), "");
             }
-            Msg::Apps(v) => {
-                if *st.apps == v {
-                    return;
+            Msg::Apps(turn, v, pins) => {
+                match self.scans.finish(turn) {
+                    jobs::ScanDone::Ignore => return,
+                    jobs::ScanDone::Again(next) => return self.scan_apps(next),
+                    jobs::ScanDone::Apply => {}
                 }
-                let gone = st.apps.iter().filter(|a| !v.iter().any(|b| b.id == a.id));
-                // Before Windows knew a new app there was at best the icon of its window to be had. The first list
-                // is no news, though: only what could not be found comes again.
-                let first = st.apps.is_empty();
-                let new = v.iter().filter(|a| !st.apps.iter().any(|b| b.id == a.id));
-                let new = new.filter(|a| !first || matches!(st.icons.borrow().get(&a.id), Some(None)));
-                let other: Vec<String> = gone.chain(new).map(|a| a.id.clone()).collect();
-                if !other.is_empty() {
-                    st.icons.borrow_mut().retain(|k, _| !other.contains(k));
-                    self.dirty |= topic::ICONS;
+                let changed = *st.apps != v;
+                if changed {
+                    let before: HashSet<_> = st.apps.iter().map(|a| &a.id).collect();
+                    let after: HashSet<_> = v.iter().map(|a| &a.id).collect();
+                    let mut icons = st.icons.borrow_mut();
+                    let count = icons.len();
+                    icons.retain(|id, icon| if before.is_empty() { icon.is_some() || !after.contains(id) } else { before.contains(id) == after.contains(id) });
+                    if count != icons.len() {
+                        self.dirty |= topic::ICONS;
+                    }
+                    drop(icons);
+                    st.apps = v.into();
                 }
-                st.apps = v.into();
+                st.taskbar_pins = pins.iter().map(|p| p.id.clone()).collect();
+                st.shortcuts = pins;
                 self.mend_pins();
                 self.windows();
-                self.refresh_search();
-                self.dirty |= topic::APPS | topic::SEARCH;
+                if changed {
+                    self.refresh_search();
+                    self.dirty |= topic::APPS | topic::SEARCH;
+                }
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
             Msg::AppsChanged => {
-                self.apps_changed(1200);
+                self.apps_changed(350);
             }
             Msg::Uninstalled(_, name, Err(e)) => self.say(&pair(tr("That did not work"), name), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
@@ -1827,12 +1846,6 @@ impl App {
                 // Its shortcut may go a moment later, so rescan once it has settled.
                 self.apps_changed(2000);
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
-            }
-            Msg::Pins(v) => {
-                st.taskbar_pins = v.iter().map(|p| p.id.clone()).collect();
-                st.shortcuts = v;
-                self.mend_pins();
-                self.windows();
             }
             Msg::LaunchFailed(id) => self.starting.retain(|s| s.0 != id),
             Msg::Name(exe, name) => {
@@ -2325,14 +2338,19 @@ impl App {
     pub fn refresh_apps(&mut self) {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
-            let search = &self.st.cfg.search;
-            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
+            if let Some(turn) = self.scans.request() {
+                self.scan_apps(turn)
+            }
         }
+    }
+    fn scan_apps(&self, turn: u64) {
+        let search = &self.st.cfg.search;
+        jobs::apps(&self.link, turn, search.folders && search.apps_as == AppsAs::List);
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
     /// list, or to drop one, and does not say when it has.
     fn apps_changed(&mut self, ms: u64) {
-        self.apps_at = None;
+        self.scans.invalidate();
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
@@ -3554,15 +3572,11 @@ impl App {
         }
         let asked = u.stage == Stage::Looking;
         u.stage = Stage::Rest;
-        match a {
-            Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
-            Answer::Silence => {
-                if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
-                }
-                self.later(Tick::Update, 30 * 60_000);
+        if !record_answer(u, a, util::local_now()) {
+            if asked {
+                u.stage = Stage::Failed(tr("GitHub does not answer").into());
             }
+            self.later(Tick::Update, 30 * 60_000);
         }
         self.dirty |= topic::UPDATE;
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.
@@ -3925,6 +3939,16 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_a_clean_empty_update_reply_forgets_the_previous_release() {
+        let mut u = Update::default();
+        let r = smooth_core::release::Release { version: Version(9, 0, 0, 0), notes: vec![], page: String::new(), program: None };
+        assert!(record_answer(&mut u, Answer::Newest(r), 1));
+        assert!(!record_answer(&mut u, Answer::Silence, 2));
+        assert!(u.newer().is_some() && u.looked == Some(1));
+        assert!(record_answer(&mut u, Answer::Nothing, 3));
+        assert!(u.release.is_none() && u.looked == Some(3));
+    }
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
         assert_eq!(measure_every(true, false, true, 30), Some(5000));

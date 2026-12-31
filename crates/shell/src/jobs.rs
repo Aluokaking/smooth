@@ -93,13 +93,11 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
-    Apps(Vec<os::apps::App>),
+    Apps(u64, Vec<os::apps::App>, Vec<smooth_core::tasks::Shortcut>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// Something was written in our own folder, by us or by somebody else.
     DataChanged,
-    /// What is pinned to the Windows taskbar.
-    Pins(Vec<smooth_core::tasks::Shortcut>),
     LaunchFailed(String),
     Name(String, String),
     Recent(Vec<(String, String)>),
@@ -318,14 +316,55 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
     tx
 }
 
-static APPS: AtomicU64 = AtomicU64::new(0);
-/// `folders`: also those of the Start menu.
-pub fn apps(link: &Link, folders: bool) {
+/// Only the UI thread advances generations. Requests during a scan coalesce
+/// into one follow-up, using the latest settings when it actually starts.
+#[derive(Default)]
+pub struct AppScans {
+    generation: u64,
+    running: Option<u64>,
+    pending: bool,
+}
+#[derive(Debug, PartialEq)]
+pub enum ScanDone {
+    Apply,
+    Ignore,
+    Again(u64),
+}
+impl AppScans {
+    pub fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = false;
+    }
+    pub fn request(&mut self) -> Option<u64> {
+        self.invalidate();
+        if self.running.is_some() {
+            self.pending = true;
+            return None;
+        }
+        self.running = Some(self.generation);
+        self.running
+    }
+    pub fn finish(&mut self, turn: u64) -> ScanDone {
+        if self.running != Some(turn) {
+            return ScanDone::Ignore;
+        }
+        self.running = None;
+        if std::mem::take(&mut self.pending) {
+            self.running = Some(self.generation);
+            ScanDone::Again(self.generation)
+        } else if self.generation == turn {
+            ScanDone::Apply
+        } else {
+            ScanDone::Ignore
+        }
+    }
+}
+
+/// The taskbar shortcuts and installed apps travel as one snapshot.
+pub fn apps(link: &Link, turn: u64, folders: bool) {
     let link = link.clone();
-    let turn = APPS.fetch_add(1, SeqCst) + 1;
     thread("apps", move || {
-        // Quick to read, so the bar does not wait for the list of apps to have its pins.
-        link.send(Msg::Pins(os::apps::taskbar_pins()));
+        let pins = os::apps::taskbar_pins();
         let mut v = os::apps::installed();
         if folders {
             os::apps::sort_into_folders(&mut v);
@@ -347,10 +386,7 @@ pub fn apps(link: &Link, folders: bool) {
             }
         }
         v.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
-        // A newer scan has started in the meantime.
-        if APPS.load(SeqCst) == turn {
-            link.send(Msg::Apps(v));
-        }
+        link.send(Msg::Apps(turn, v, pins));
     });
 }
 pub fn drives(link: &Link) {
@@ -853,6 +889,22 @@ pub fn load_settings(link: &Link) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn app_scans_never_overlap_or_publish_superseded_pins() {
+        let mut scans = AppScans::default();
+        let first = scans.request().unwrap();
+        for _ in 0..10 {
+            assert_eq!(scans.request(), None)
+        }
+        let ScanDone::Again(latest) = scans.finish(first) else { panic!() };
+        assert_ne!(first, latest);
+        assert_eq!(scans.finish(first), ScanDone::Ignore);
+        assert_eq!(scans.finish(latest), ScanDone::Apply);
+        let old = scans.request().unwrap();
+        scans.invalidate();
+        assert_eq!(scans.finish(old), ScanDone::Ignore);
+        assert!(scans.request().is_some());
+    }
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {
         let base = std::env::temp_dir().join(format!("smooth-claude-test-{}", std::process::id()));
