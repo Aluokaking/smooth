@@ -7,14 +7,29 @@ use smooth_core::rect;
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
 
+/// Page unusually large lists around the keyboard selection. Leave room for
+/// the title, close button and a positive thumbnail even on short screens.
+const MIN_WIDTH: f32 = 80.;
+fn capacity(ctx: Ctx) -> usize {
+    let cols = ((ctx.w * 0.86 - 2. * PAD) / MIN_WIDTH).floor().max(1.) as usize;
+    let rows = ((ctx.h * 0.74 - 2. * PAD) / (HEAD + MIN_WIDTH / 1.6)).floor().max(1.) as usize;
+    rows * cols
+}
+fn page(len: usize, selected: usize, ctx: Ctx) -> std::ops::Range<usize> {
+    let limit = capacity(ctx);
+    let start = selected.min(len.saturating_sub(1)) / limit * limit;
+    start..len.min(start + limit)
+}
+
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
-    let n = n.max(1);
+    let n = n.clamp(1, capacity(ctx));
     let room = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD);
     let tile = |cols: usize| (room.0 / cols as f32).min(330.0).min((room.1 / n.div_ceil(cols) as f32 - HEAD) * 1.6);
     // Allow a small reduction in tile width to avoid an unnecessarily tall grid.
     // E.g. nine windows on a 1920x1080 screen fit 5+4 almost as large as 3+3+3.
-    let most = (1..=n.min(9)).map(tile).fold(0.0, f32::max);
+    let max_cols = if (1..=n.min(9)).any(|c| tile(c) >= MIN_WIDTH) { n.min(9) } else { n.min((room.0 / MIN_WIDTH).max(1.) as usize) };
+    let most = (1..=max_cols).map(tile).fold(MIN_WIDTH, f32::max);
     let shape = |cols: usize| {
         let rows = n.div_ceil(cols);
         let w = tile(cols);
@@ -22,8 +37,8 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
         let empty = (cols * rows - n) as f32 / cols as f32;
         (wide / 2.6).ln().abs() + 0.75 * empty
     };
-    let cols = (1..=n.min(9)).filter(|c| tile(*c) >= most * 0.95).min_by(|a, b| shape(*a).total_cmp(&shape(*b))).unwrap_or(1);
-    let w = tile(cols);
+    let cols = (1..=max_cols).filter(|c| tile(*c) >= (most * 0.95).max(MIN_WIDTH)).min_by(|a, b| shape(*a).total_cmp(&shape(*b))).unwrap_or(1);
+    let w = tile(cols).max(MIN_WIDTH);
     (cols, w, w / 1.6 + HEAD)
 }
 
@@ -35,7 +50,7 @@ fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let n = st.switch.len();
+    let n = st.switch.len().min(capacity(ctx));
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
     if n == 0 {
         return (380.0, 130.0 + filter);
@@ -56,13 +71,15 @@ pub fn draw(ui: &mut Ui) {
     if st.switch.is_empty() {
         return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
     }
+    let visible = page(st.switch.len(), st.selected, ui.ctx);
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;
     let mut close = None;
-    for (i, hwnd) in st.switch.iter().enumerate() {
+    for i in visible.clone() {
+        let hwnd = &st.switch[i];
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let (x, y) = cell(i, st.switch.len(), cols);
+        let (x, y) = cell(i - visible.start, visible.len(), cols);
         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
@@ -85,7 +102,7 @@ pub fn draw(ui: &mut Ui) {
         ui.plate(shot, super::THUMB_RADIUS, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+            ui.picture(&IconRef::App(id), shot.center(48.0f32.min(shot.h), 48.0f32.min(shot.h)));
         }
         ui.out.thumbs.push((*hwnd, shot));
     }
@@ -152,6 +169,21 @@ mod tests {
         assert_eq!(asked, [r"C:\a.png", "a", "b"], "its own one as well, until the chosen one is there");
     }
 
+    #[test]
+    fn dense_grids_keep_the_selected_thumbnail_visible() {
+        for (w, h) in [(800., 480.), (1366., 768.), (1920., 1080.)] {
+            let ctx = Ctx { w, h, apps: 0, monitor: 0 };
+            for n in [60, 100, 500, 1000] {
+                let (cols, tw, th) = grid(n, ctx);
+                for selected in [0, n / 2, n - 1] {
+                    let range = page(n, selected, ctx);
+                    assert!(range.contains(&selected));
+                    assert!(range.len().div_ceil(cols) as f32 * th + 2. * PAD + 40. <= h);
+                    assert!(th - 45. >= 36. && tw >= MIN_WIDTH && tw * cols as f32 + 2. * PAD <= w);
+                }
+            }
+        }
+    }
     #[test]
     fn any_number_of_windows_fits_the_screen() {
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {

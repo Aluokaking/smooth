@@ -2077,28 +2077,31 @@ impl App {
     fn go_switcher(&mut self, dy: f32) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        // The windows come first, in their order; behind them is the button of the one that is pointed at.
-        let windows = &s.page.out.spots[..self.st.switch.len().min(s.page.out.spots.len())];
-        let Some(here) = windows.get(self.st.selected).map(|s| s.r) else { return };
-        let best = windows.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
-            let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
+        let Some(&selected) = self.st.switch.get(self.st.selected) else { return };
+        let windows = s.page.out.spots.iter().filter_map(|s| match s.act {
+            Act::Window(hwnd) => Some((hwnd, s.r)),
+            _ => None,
         });
-        if let Some((i, _)) = best {
-            self.st.selected = i;
-            self.dirty |= topic::VIEW;
+        let Some((_, here)) = windows.clone().find(|(h, _)| *h == selected) else { return };
+        let best = windows.filter(|(_, r)| (r.y - here.y) * dy > 1.).min_by(|a, b| {
+            let d = |r: &Rect| (r.y - here.y).abs() * 10. + (r.cx() - here.cx()).abs();
+            d(&a.1).total_cmp(&d(&b.1))
+        });
+        if let Some((hwnd, _)) = best {
+            if let Some(i) = self.st.switch.iter().position(|h| *h == hwnd) {
+                self.st.selected = i;
+                self.dirty |= topic::VIEW;
+            }
         }
     }
     fn filter_switcher(&mut self) {
-        use smooth_core::search::{other_layout, score, score_exact};
         let q = self.st.draft(Field::Filter).trim().to_string();
-        let other = other_layout(&q);
+        let matches = switch_filter(&q);
         let st = &self.st;
         let fits = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
-            let mistaken = |o: &str| score_exact(o, &app).or(score_exact(o, &w.title)).is_some();
-            q.is_empty() || score(&q, &app).or(score_exact(&q, &w.title)).is_some() || other.as_deref().is_some_and(mistaken)
+            matches(&app, &w.title)
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
@@ -2435,6 +2438,15 @@ fn at_end(t: &TextBox) -> bool {
 }
 
 /// The result and the button that opens it have the same action, but different roles.
+fn switch_filter(q: &str) -> impl Fn(&str, &str) -> bool + '_ {
+    use smooth_core::search::{other_layout, pinyin, score, score_exact};
+    let other = other_layout(q);
+    let reading = pinyin(q);
+    move |app, title| {
+        let mistaken = |o: &str| score_exact(o, app).or_else(|| score_exact(o, title)).is_some();
+        q.is_empty() || score(q, app).or_else(|| score_exact(q, title)).or_else(|| reading(app)).or_else(|| reading(title)).is_some() || other.as_deref().is_some_and(mistaken)
+    }
+}
 fn result_target(focused: Option<&Act>, selected: Option<&Hit>) -> Option<ResultKey> {
     match focused {
         Some(Act::Result(key)) => Some(key.clone()),
@@ -2588,6 +2600,15 @@ mod tests {
         assert!(beside(switcher, None) && beside(switcher, Some((Slot::Bar(Island::Apps), Some(Place::Chrome(0))))));
         assert!(!beside(switcher, Some((Slot::Sheet, None))), "between two windows of the list");
         assert!(!beside(None, None) && !beside(Some(&What::Start), None));
+    }
+    #[test]
+    fn switcher_filters_chinese_titles_and_app_names_by_reading() {
+        assert!(switch_filter("wx")("微信", "聊天"));
+        assert!(switch_filter("cq")("Maps", "重庆市"));
+        assert!(switch_filter("changsha")("Maps", "长沙市"));
+        assert!(!switch_filter("w")("微信", "聊天"));
+        assert!(!switch_filter("xinw")("微信", "聊天"));
+        assert!(switch_filter("вшысщкв")("Discord", "Chat"));
     }
     #[test]
     fn switcher_ignores_still_cursor_until_it_moves() {

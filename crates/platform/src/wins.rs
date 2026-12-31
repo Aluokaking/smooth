@@ -169,17 +169,23 @@ fn process_aumid(pid: u32) -> Option<String> {
         r.is_ok().then(|| text(&b))
     }
 }
-fn owner_of(h: HWND) -> Owner {
-    unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        // Store apps live inside a frame that belongs to someone else, and are not in it while they are out of sight. The one
-        // whose frame it is must not be taken for them: ending it would close them all.
-        if class(h) == "ApplicationFrameWindow" {
-            pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
-        }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+/// Store apps are hosted by a shared frame. Check the actual app process on
+/// every cache hit so recycled HWNDs cannot inherit another app's metadata.
+fn owner_pid(h: HWND) -> u32 {
+    if class(h) == "ApplicationFrameWindow" {
+        unsafe { FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) }.map_or(0, pid)
+    } else {
+        pid(h)
     }
+}
+
+fn cached_owner(owners: &mut HashMap<isize, Owner>, h: HWND, process: u32) -> Owner {
+    if let Some(o) = owners.get(&id(h)).filter(|o| process != 0 && o.pid == process) {
+        return o.clone();
+    }
+    let o = Owner { aumid: window_aumid(h).or_else(|| process_aumid(process)).unwrap_or_default(), exe: process_path(process).unwrap_or_default(), pid: process };
+    owners.insert(id(h), o.clone());
+    o
 }
 
 impl Lister {
@@ -214,7 +220,7 @@ impl Lister {
                 if t.is_empty() {
                     return None;
                 }
-                let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
+                let o = cached_owner(&mut owners, h, owner_pid(h));
                 let monitor = monitor_of(id(h));
                 Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
             })
@@ -406,17 +412,31 @@ impl Activation {
     }
 }
 
+fn overlaps(a: RECT, b: RECT) -> bool {
+    a.left.max(b.left) < a.right.min(b.right) && a.top.max(b.top) < a.bottom.min(b.bottom)
+}
+
 /// The keyboard can be with the selected app while its window is still behind another one.
 /// Only repair the ordinary Z order. Leave topmost windows and the app's own dialogs alone.
 fn raise_if_covered(w: HWND, front: HWND) {
     unsafe {
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) {
+            return;
+        }
+        let Some(target) = seen(w) else { return };
         let root = GetAncestor(w, GA_ROOTOWNER);
         let higher = |h: &HWND| GetWindow(*h, GW_HWNDPREV).ok();
         for other in std::iter::successors(higher(&w), higher).take(1000) {
             if WINDOW_EX_STYLE(GetWindowLongW(other, GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) {
                 break;
             }
-            if IsWindowVisible(other).as_bool() && !IsIconic(other).as_bool() && GetAncestor(other, GA_ROOTOWNER) != root && stays(id(other)) {
+            if IsWindowVisible(other).as_bool()
+                && !IsIconic(other).as_bool()
+                && GetAncestor(other, GA_ROOTOWNER) != root
+                && !cloaked(other)
+                && seen(other).is_some_and(|r| overlaps(target, r))
+                && stays(id(other))
+            {
                 if GetForegroundWindow() != front {
                     return;
                 }
@@ -1174,6 +1194,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_nonempty_visible_intersection_counts_as_coverage() {
+        let a = RECT { left: -100, top: 10, right: 0, bottom: 80 };
+        for (left, top, expected) in [(0, 0, false), (90, 0, false), (-10, 80, false), (-1, 79, true), (-70, 9, true)] {
+            let b = RECT { left, top, right: left + 100, bottom: top + 70 };
+            assert_eq!(overlaps(a, b), expected);
+            assert_eq!(overlaps(b, a), expected);
+        }
+        assert!(!overlaps(a, RECT { left: -30, right: -30, ..a }));
+    }
+    #[test]
+    fn cached_owner_is_checked_against_the_process() {
+        unsafe {
+            let h = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("owner"), WS_POPUP, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let mut cache = HashMap::from([(id(h), Owner { pid: u32::MAX, exe: "stale".into(), aumid: String::new() })]);
+            let result = cached_owner(&mut cache, h, owner_pid(h));
+            assert_eq!(result.pid, GetCurrentProcessId());
+            assert_ne!(result.exe, "stale");
+            DestroyWindow(h).unwrap();
+        }
+    }
     #[test]
     fn a_covered_window_can_be_raised_without_activating_or_pinning_it() {
         unsafe {
