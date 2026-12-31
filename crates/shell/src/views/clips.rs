@@ -54,7 +54,7 @@ pub fn draw(ui: &mut Ui) {
     a.cut_bottom(12.0);
     let n = plural(st.clips.len() as u64, "item", "items");
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
-    ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
+    ui.right(&n, foot.cut_right(w), 11.5, 400, c.secondary());
     // With something typed, the space belongs to the search.
     let space = (!st.peek && st.draft(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
     for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy"))].into_iter().chain(space).chain([
@@ -70,7 +70,7 @@ pub fn draw(ui: &mut Ui) {
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+        ui.text(what, foot.cut_left(w), 11.5, 400, c.secondary());
     }
 
     if st.clips.is_empty() {
@@ -131,7 +131,7 @@ pub fn body(ui: &mut Ui) {
     let mut chosen = None;
     for (n, id) in st.clips.iter().enumerate() {
         if pins > 0 && (n == 0 || n == pins) {
-            ui.text(if n == 0 { tr("Kept") } else { tr("Recent") }, a.cut_top(HEAD).inset(6.0, 0.0), 12.0, 600, c.faint);
+            ui.text(if n == 0 { tr("Kept") } else { tr("Recent") }, a.cut_top(HEAD).inset(6.0, 0.0), 12.0, 600, c.secondary());
         }
         let r = a.cut_top(ROW);
         if let Some(i) = st.stash.get(*id) {
@@ -210,7 +210,7 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let when = ago(st, i.at);
     let w = ui.p.measure(&when, 11.0, 400) + 3.0;
     let mut line = line.inset(4.0, 0.0);
-    ui.right(&when, line.cut_right(w), 11.0, 400, c.faint);
+    ui.right(&when, line.cut_right(w), 11.0, 400, c.secondary());
     ui.p.verbatim(|| ui.text(&title(i), line, 11.5, 400, c.dim));
 }
 
@@ -340,7 +340,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         StashKind::Text(t) => match i.color() {
             Some(col) => {
                 ui.p.fill(a, 12.0, col);
-                let ink = if col.luminance() > 0.4 { smooth_core::color::Color::BLACK } else { smooth_core::color::Color::WHITE };
+                let ink = col.label();
                 ui.p.verbatim(|| ui.center(t.trim(), a, 22.0, 600, ink));
             }
             None if i.link().is_some() => {

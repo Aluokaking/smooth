@@ -80,6 +80,7 @@ cbuffer GlassParams : register(b0) {
     float  Highlight;    // specular rim & vibrancy strength
     float  Dark;         // 1.0 = dark theme, 0.0 = light theme
     float2 LightDir;     // unit vector pointing towards the light
+    float4 Optics;       // DIP short side, pixels per DIP, reserved
 };
 
 struct VSOut {
@@ -183,7 +184,7 @@ float4 main(VSOut i) : SV_Target {
     float cov = 1.0;
     float rimLine = 0.0;
     float outline = 0.0;
-    if (d > -4.0) {
+    if (d > -4.0 * Optics.y) {
         const float2 RGSS[4] = {
             float2(-0.125, -0.375),
             float2( 0.375, -0.125),
@@ -196,7 +197,7 @@ float4 main(VSOut i) : SV_Target {
             float dk = sdRoundRect(p + RGSS[k], halfSize, r, true);
             float ck = smoothstep(0.60, -0.60, dk);
             covSum += ck;
-            float depthK = max(-dk, 0.0);
+            float depthK = max(-dk, 0.0) / Optics.y; // DIP rim, physical-pixel coverage
             outline += ck * (1.0 - smoothstep(0.12, 1.32, depthK));
             float outerSoft = smoothstep(0.0, 0.90, depthK);
             float innerFade = 1.0 - smoothstep(0.90, 2.85, depthK);
@@ -230,7 +231,7 @@ float4 main(VSOut i) : SV_Target {
 
     // The bevel compresses the backdrop most where it bends furthest.
     // Prefilter just this band, fading back to full detail in the interior.
-    float panelFactor = smoothstep(110.0, 240.0, min(RectSize.x, RectSize.y));
+    float panelFactor = smoothstep(110.0, 240.0, Optics.x);
     float rimToCenter = smoothstep(0.0, max(effEdge * 1.15, 1.0), depth);
     float detailLod = (1.0 - rimToCenter) * lerp(1.5, 2.75, smoothstep(0.0, effEdge * 0.5, bend));
     float3 detail = refractedDetail(samplePx, n, bend, detailLod);
@@ -309,6 +310,12 @@ struct GlassCb {
     highlight: f32,
     dark: f32,
     light_dir: [f32; 2],
+    optics: [f32; 4],
+}
+
+fn optics(w: f32, h: f32, scale: f32) -> [f32; 4] {
+    let scale = scale.max(0.5);
+    [w.min(h) / scale, scale, 0., 0.]
 }
 
 /// Material parameters passed into the Atrium-style Liquid Glass shader.
@@ -965,6 +972,7 @@ impl GpuLens {
                 highlight: params.highlight.clamp(0.0, 1.2),
                 dark: if params.dark { 1.0 } else { 0.0 },
                 light_dir: [lx * inv_len, ly * inv_len],
+                optics: optics(rect_w, rect_h, scale),
             };
 
             let vp = D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: sw as f32, Height: sh as f32, MinDepth: 0.0, MaxDepth: 1.0 };
@@ -993,6 +1001,17 @@ impl GpuLens {
 mod tests {
     use super::*;
 
+    #[test]
+    fn frost_thresholds_and_specular_width_follow_dips() {
+        assert_eq!(size_of::<GlassCb>() % 16, 0);
+        for dpi in [1., 1.25, 1.5, 2., 3.] {
+            for side in [48., 110., 175., 240., 350.] {
+                let [short, scale, ..] = optics(side * dpi, 500. * dpi, dpi);
+                assert_eq!(short, side);
+                assert!((2.85 * dpi / scale - 2.85).abs() < 1e-5);
+            }
+        }
+    }
     #[test]
     fn refraction_keeps_the_full_slider_range_at_high_dpi() {
         for scale in [1.0, 1.71, 2.0, 3.0] {

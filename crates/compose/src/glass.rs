@@ -56,6 +56,7 @@ pub enum Backdrop {
 #[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
+    scale: f32,
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
     shadow_reach: f32,
@@ -81,7 +82,7 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, scale, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
 }
 
@@ -345,7 +346,7 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        line.SetStrokeThickness(s.scale * if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
         self.render_liquid(Instant::now());
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };

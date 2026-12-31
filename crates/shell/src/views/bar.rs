@@ -1438,7 +1438,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let digits = spaced(&k.digits);
             f.add(f.sh.typed(&digits, 16.0, 600, false).ceil() + 1.0, |ui, r| ui.p.typed(&digits, r, 16.0, 600, c.text, false));
             f.gap(10.0);
-            f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
+            f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.success_text() } else { c.dim });
             f.gap(18.0);
         }
         Pill::Volume => {
@@ -1686,7 +1686,7 @@ pub fn code(ui: &mut Ui) {
         let r = ui.fixed(rect(x, row.y, w, row.h), row);
         ui.plate(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card });
         let ch = ch.to_string();
-        ui.p.typed(&ch, r.center(ui.p.shared().typed(&ch, 28.0, 600, false), r.h), 28.0, 600, if k.copied { c.good } else { c.text }, false);
+        ui.p.typed(&ch, r.center(ui.p.shared().typed(&ch, 28.0, 600, false), r.h), 28.0, 600, if k.copied { c.success_text() } else { c.text }, false);
         x += w + if i + 1 == half { mid } else { gap };
     }
     let b = a.cut_bottom(38.0);

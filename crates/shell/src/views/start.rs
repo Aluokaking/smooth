@@ -416,7 +416,7 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 ui.spot(r, &name, 12.0, Act::AppFolder(name.clone())).role = Role::Toggle(open);
                 ui.p.icon(g::FOLDER, pic, 20.0, c.accent);
                 ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 34.0, r.y, 24.0, r.h), 11.0, c.dim);
-                ui.right(&count.to_string(), rect(r.right() - 84.0, r.y, 46.0, r.h), 12.0, 400, c.faint);
+                ui.right(&count.to_string(), rect(r.right() - 84.0, r.y, 46.0, r.h), 12.0, 400, c.secondary());
                 ui.text(&name, rect(text.x, r.y, text.w - 80.0, r.h), 13.0, 400, c.text);
             }
             Row::App { at, inside } => {
@@ -441,7 +441,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+        ui.text(what, foot.cut_left(w), 11.5, 400, c.secondary());
     }
     a.cut_bottom(12.0);
     let mut side = a.cut_right(a.w * 0.4);
@@ -467,7 +467,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.picture(&h.icon, r.cut_left(30.0).center(28.0, 28.0));
         r.cut_left(12.0);
         let w = ui.p.measure(h.kind, 11.5, 400) + 4.0;
-        ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint);
+        ui.right(h.kind, r.cut_right(w), 11.5, 400, c.secondary());
         r.cut_right(8.0);
         if h.sub.is_empty() {
             ui.text(&h.title, r, 13.5, 600, c.text);

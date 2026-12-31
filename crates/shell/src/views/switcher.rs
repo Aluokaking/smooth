@@ -78,11 +78,11 @@ pub fn draw(ui: &mut Ui) {
         if st.pointed == Some(*hwnd) {
             close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
         } else if i < 9 {
-            ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
+            ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.secondary());
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.plate(shot, 11.0, c.card);
+        ui.plate(shot, super::THUMB_RADIUS, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));

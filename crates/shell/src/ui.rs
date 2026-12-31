@@ -438,6 +438,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
         s
     }
+    pub fn light_edge(&self, r: Rect, radius: f32) {
+        if !self.c.dark && self.c.edge.is_none() {
+            self.p.stroke(r.inset(0.5, 0.5), radius - 0.5, 1.0, self.c.text.alpha(0.12));
+        }
+    }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.plate(r, 12.0, self.c.well);
         let (back, ink) = if self.c.edge.is_some() { (self.c.accent, self.c.on_accent) } else { (self.c.raised, self.c.text) };
@@ -453,6 +458,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             left.cut_left(3.0);
             if *on {
                 self.p.fill(cell, 9.5, back);
+                self.light_edge(cell, 9.5);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { ink } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());

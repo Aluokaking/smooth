@@ -491,7 +491,7 @@ pub fn body(ui: &mut Ui) {
                 if i.pinned {
                     ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, c.accent);
                 }
-                ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
+                ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.secondary());
                 r.cut_right(8.0);
                 if sub.is_empty() {
                     ui.p.verbatim(|| ui.text(&title, r, 13.0, 400, c.text));
@@ -559,7 +559,7 @@ pub fn body(ui: &mut Ui) {
                 } else {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss all"), Act::NotesDismiss(std::iter::once(n.id).chain(row.behind.iter().copied()).collect()));
                 }
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.secondary());
                 ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 let mut words = rect(r.x, r.y + 25.0, r.w, 32.0);
@@ -602,14 +602,14 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     ui.text(&title, t, 14.0, 600, c.text);
     // What the chosen day is called in the second calendar, if that fits.
     if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
-        ui.text(&d.full, head, 12.0, 400, c.faint);
+        ui.text(&d.full, head, 12.0, 400, c.secondary());
     }
 
     let (from, len) = st.month_of(st.day);
     let first = if whole { from } else { st.day }.week_start(st.first_day());
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
-        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
+        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.secondary());
     }
     for week in 0..weeks {
         for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
@@ -635,8 +635,10 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             if let Some(o) = st.second(d) {
                 number.y -= 4.5;
                 dots += 2.5;
-                let color = if on || col == c.faint {
+                let color = if on {
                     col
+                } else if col == c.faint {
+                    c.secondary()
                 } else if o.marked(st.cfg.general.second_calendar) {
                     c.accent
                 } else {
@@ -706,7 +708,7 @@ pub fn day(ui: &mut Ui) {
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
         if !place.is_empty() && r.w - w > 60.0 {
-            ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
+            ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.secondary());
         }
     }
 }

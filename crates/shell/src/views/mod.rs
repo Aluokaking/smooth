@@ -14,6 +14,9 @@ pub mod update;
 pub mod welcome;
 pub mod widgets;
 
+/// The thumbnail clip and its painted backing must use the same DIP radius.
+pub const THUMB_RADIUS: f32 = 9.0;
+
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
@@ -126,6 +129,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(Menu::Desktops) => VIEW | APPS,
+        What::Menu(Menu::ResultActions(_)) => VIEW | SEARCH | APPS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,

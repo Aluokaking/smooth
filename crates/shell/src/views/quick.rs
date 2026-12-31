@@ -298,6 +298,7 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
         ui.chosen(r, 17.0, 0.24);
     } else {
         ui.plate(r, 17.0, c.card);
+        ui.light_edge(r, 17.0);
     }
     // Some have nothing to switch and only lead further.
     let role = if matches!(act, Act::Open(_) | Act::Url(_)) { Role::Button } else { Role::Toggle(on) };
@@ -325,6 +326,7 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
         ui.p.fill(r, 15.0, c.accent);
     } else {
         ui.plate(r, 15.0, c.card);
+        ui.light_edge(r, 15.0);
     }
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
     let name = rect(r.x + 2.0, r.bottom() - 25.0, r.w - 4.0, 16.0);

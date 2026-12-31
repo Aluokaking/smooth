@@ -31,6 +31,14 @@ impl Color {
         let (a, b) = (self.luminance(), o.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
+    /// Opaque text on a solid colour swatch.
+    pub fn label(self) -> Self {
+        if self.contrast(Self::BLACK) >= self.contrast(Self::WHITE) {
+            Self::BLACK
+        } else {
+            Self::WHITE
+        }
+    }
     pub fn hsl(self) -> (f32, f32, f32) {
         let (mx, mn) = (self.r.max(self.g).max(self.b), self.r.min(self.g).min(self.b));
         let (l, d) = ((mx + mn) / 2.0, mx - mn);
@@ -170,6 +178,21 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Small secondary labels need extra contrast over light translucent panels.
+    pub fn secondary(self) -> Color {
+        if self.dark || self.edge.is_some() {
+            self.faint
+        } else {
+            Color::BLACK.alpha(0.68)
+        }
+    }
+    pub fn success_text(self) -> Color {
+        if self.dark || self.edge.is_some() {
+            self.good
+        } else {
+            rgb(0x004f28)
+        }
+    }
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
@@ -261,6 +284,27 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn swatch_labels_choose_the_higher_contrast() {
+        for v in 0..=255 {
+            let bg = rgb(v * 0x010101);
+            let ratio = bg.contrast(bg.label());
+            assert!(ratio >= 4.5 && ratio == bg.contrast(Color::WHITE).max(bg.contrast(Color::BLACK)));
+        }
+        assert_eq!(rgb(0x999999).label(), Color::BLACK);
+        assert!((rgb(0x999999).contrast(Color::BLACK) - 7.37).abs() < 0.01);
+    }
+    #[test]
+    fn small_labels_and_success_survive_light_glass() {
+        let p = Palette::new(false, rgb(0x5599cc), 0.7);
+        for bg in [Color::WHITE, p.solid, rgb(0xcccccc)] {
+            let ink = p.secondary();
+            assert!(bg.mix(ink.alpha(1.), ink.a).contrast(bg) >= 4.5);
+            assert!(p.success_text().contrast(bg.mix(p.good, 0.22)) >= 4.5);
+        }
+        let dark = Palette::new(true, p.accent, 0.7);
+        assert_eq!((dark.secondary(), dark.success_text()), (dark.faint, dark.good));
+    }
     #[test]
     fn written_for_style_sheets() {
         for (c, in_rgb, in_hsl) in [(0x2f7cf6, "rgb(47, 124, 246)", "hsl(217, 92%, 57%)"), (0xffffff, "rgb(255, 255, 255)", "hsl(0, 0%, 100%)"), (0xff0001, "rgb(255, 0, 1)", "hsl(0, 100%, 50%)")] {

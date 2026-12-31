@@ -503,16 +503,16 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     let row = if *m == Menu::SpotPower { (a.h - GAP) / 5.0 } else { row_height(ui.ctx, &items[..n]) };
     while !items.is_empty() {
         let rest = items.split_off(n.min(items.len()));
-        rows(ui, a.cut_left(w), std::mem::replace(&mut items, rest), row, *m == Menu::SpotPower);
+        rows(ui, a.cut_left(w), std::mem::replace(&mut items, rest), row);
     }
 }
 /// The rows of a menu that scrolls.
 pub fn body(ui: &mut Ui, m: &Menu) {
-    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW, false);
+    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
 }
-fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, power: bool) {
+fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
     let c = ui.c;
-    let light = power && !c.dark && c.edge.is_none();
+    let light = !c.dark && c.edge.is_none();
     let disabled = if light { c.text.alpha(0.66) } else { c.faint };
     for i in items {
         let r = a.cut_top(tall(&i, row));
