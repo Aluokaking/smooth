@@ -8,7 +8,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/spotlight-liquid.png" width="760" alt="Smooth Liquid Glass Spotlight refracting a colourful backdrop with circular clipboard, settings and power buttons">
+  <img src="docs/images/spotlight-liquid.png" width="760" alt="Dark Mode Spotlight with circular clipboard, settings and power buttons over blue and violet glass">
+  <br>
+  <img src="docs/images/spotlight-liquid-light.png" width="760" alt="Light Mode Spotlight with the same controls on a bright pastel background">
 </p>
 
 > **Acknowledgements / 致谢**  
@@ -23,7 +25,8 @@
 |---|---|
 | **Real-Time D3D11 Liquid Glass**<br>真·实时光学折射液态玻璃 | Captures the live desktop locally via DXGI Desktop Duplication and refracts curved glass bevels in Direct3D 11, with restrained chromatic dispersion around high-contrast text and automatic static wallpaper fallback under Windows power saving.<br>基于 DXGI + D3D11 在本机实时折射桌面画面，对黑底白字等高对比度边缘色散做了柔化抑制，开启 Windows 节电模式时自动回退静态壁纸采样。 |
 | **Centred macOS-Style Spotlight**<br>40% 居中聚焦搜索 + 联动任务栏 | Press <kbd>Win</kbd> to summon a centred floating glass pill (40% screen height) with circular **Clipboard**, **Settings**, and **Power** buttons. Opening Spotlight also reveals an auto-hidden Smooth taskbar on that monitor.<br>按 <kbd>Win</kbd> 在屏幕 40% 高度精准居中弹出液态玻璃搜索胶囊及右侧剪贴板 / 设置 / 电源圆钮；若任务栏开启自动隐藏，按 Win 时会同步浮现、关闭后平滑收回。 |
-| **Chinese app search**<br>中文应用搜索 | Type `wx` or `weixin` for 微信, `bl` for 哔哩哔哩, or `ailyb` for AI 录音笔. Press <kbd>Tab</kbd> to accept a visible app suggestion.<br>无需切换输入法，输入拼音或首字母即可搜索中文应用。按 <kbd>Tab</kbd> 接受搜索框中显示的应用补全建议。 |
+| **Chinese app search**<br>中文应用搜索 | Type `wx` or `weixin` for 微信, `bili` or `bl` for 哔哩哔哩, or `ailyb` for AI 录音笔. Press <kbd>Tab</kbd> to accept a suggestion. In <kbd>Alt</kbd>+<kbd>Tab</kbd>, type pinyin or initials to filter windows.<br>输入 `wx` 找微信、`bili` 找哔哩哔哩，按 <kbd>Tab</kbd> 接受补全建议。在 <kbd>Alt</kbd>+<kbd>Tab</kbd> 中也可以用拼音或首字母筛选窗口。 |
+| **Offline unit conversion**<br>离线单位换算 | Try `10 km to mi`, `32 f to c` or `1 GB to MB`. Press <kbd>→</kbd> and choose **Copy result** to copy the number. GB and MB use decimal units. Use GiB and MiB for binary units.<br>试试 `180厘米 转 米` 或 `2小时 转 分钟`，按 <kbd>→</kbd> 选择「复制结果」即可复制数值。GB、MB 按十进制换算，GiB、MiB 按二进制换算。 |
 | **Safe Power Menu**<br>防误触液态玻璃电源菜单 | Clicking the Power button never shuts down immediately—it opens a Liquid Glass menu for **Lock / Sleep / Hibernate / Restart / Shutdown**, reflecting actual Windows sleep/hibernate availability.<br>点击电源键仅展开液态玻璃菜单（锁定 / 睡眠 / 休眠 / 重启 / 关机），并自动检测系统睡眠/休眠可用状态。 |
 | **Broader App Search &amp; Cleaner Icons**<br>全系统防漏搜与图标去框 | Searches installed apps, **Desktop subfolders** (portable `.exe` / `.lnk`), Start Menu shortcuts, Windows `App Paths`, and files with space/separator-insensitive matching, canonical deduplication, maintenance-shortcut filtering, and legacy white-frame icon cleanup.<br>支持已安装应用、桌面分类子目录便携 `.exe`/`.lnk`、开始菜单与注册表 `App Paths` 检索；支持忽略空格/连字符匹配、按真实路径去重与旧版图标白框清理。 |
 | **Clean Electron App Launching**<br>干净启动环境 | Clears inherited `ELECTRON_RUN_AS_NODE` on startup and launches pinned shortcuts on a proper STA worker preserving original arguments and working directories.<br>启动时自动清除异常继承的 `ELECTRON_RUN_AS_NODE`，并通过规范 STA 线程按原快捷方式参数与工作目录拉起固定应用。 |
@@ -34,6 +37,12 @@
 </p>
 
 ### Download &amp; Build / 下载与构建
+
+> **Upgrading from `v0.7.1-liquid-glass.1` / 从 .1 版升级**
+>
+> The .1 updater checks upstream Smooth. Download the latest Liquid Glass build for your PC from [this fork’s Releases](https://github.com/Aluokaking/smooth/releases), quit Smooth, replace `smooth.exe` in its current folder and start it again. Keep your existing settings. Versions .2 and later check this fork directly.
+>
+> .1 版更新器检查的是上游 Smooth。请从[本分支发布页](https://github.com/Aluokaking/smooth/releases)下载适合本机的最新液态玻璃版，退出 Smooth，替换原目录中的 `smooth.exe` 并重新启动。无需修改配置。从 .2 版起，更新器直接检查本分支。
 
 - **Prebuilt binary / 成品下载**: Download the latest zip from **[Releases](https://github.com/Aluokaking/smooth/releases)**, extract, and run `smooth.exe` (or `smooth.exe --try` to preview alongside the Windows taskbar).
 - **Build from source / 源码编译**:

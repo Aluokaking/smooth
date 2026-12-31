@@ -11,7 +11,7 @@ of [MIT](crates/compose/LICENSE-MIT) or [Apache 2.0](crates/compose/LICENSE-APAC
 The portions adapted from Atrium Desktop retain the MIT notice below under either choice.
 The [same notice](crates/compose/LICENSE-ATRIUM) ships with the `compose` crate.
 
-## Modifications to Smooth · 2026-12-27 – 2026-12-30
+## Modifications to Smooth · 2026-12-27 – 2026-12-31
 
 On 2026-12-30, this fork ported the following changes from its December 27–29 work on Smooth
 v0.6.0 to Smooth v0.7.1.
@@ -43,6 +43,20 @@ This notice records the modifications and dates under [GPLv3 §5(a)](LICENSE).
   the tag, page, executable URL, size, SHA-256 and full fork version. ZIP packages open on GitHub.
 - **Tests.** Added regression tests for the new behavior and isolated the optional US International
   keyboard layout in the platform tests so single-language Windows installations can run them.
+
+### Additional changes on 2026-12-31 · 0.7.1-liquid-glass.3
+
+- Indexed app names, executable names, aliases and Mandarin readings. Updated ranking and search
+  history, added phrase readings and offline unit conversions, and tied result actions to stable
+  identifiers. Added translations for the copy action.
+- Improved light-theme text and controls, aligned Alt+Tab thumbnail corners and scaled the glass
+  shader’s rim and frost with display density. Rebound surfaces after device loss and refreshed
+  newly visible desktop regions even when capture supplied no further frames. Released shared
+  Direct3D and DXGI resources before the UI thread exits.
+- Grouped desktop changes, serialized app and shortcut scans and discarded superseded results.
+  Checked process identity and window overlap when switching, added pinyin filtering and paged
+  large thumbnail grids. Cleared obsolete releases after a successful empty update check.
+- Extended regression coverage and enabled CI for the fork branch.
 
 ## Chinese search · MIT License
 

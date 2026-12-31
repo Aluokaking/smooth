@@ -3,6 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.1-liquid-glass.3
+
+### Spotlight and Alt+Tab
+
+- Type `bili` or `bl` to put 哔哩哔哩 ahead of similarly named apps. Spotlight also recognises aliases for 微信,
+  Visual Studio Code, Chrome and Edge. It remembers which app you chose for a query.
+- Search by pinyin or initials in Alt+Tab. Both searches recognise the readings of 重庆, 长沙, 长安 and 行业.
+- Convert units offline with `10 km to mi`, `32 f to c`, `1 GB to MB`, `180厘米 转 米` or `2小时 转 分钟`.
+  Press the right arrow and choose **Copy result** to copy a calculation or conversion.
+- Right-click and keyboard actions stay with the selected result as files and apps finish loading.
+- Alt+Tab keeps thumbnails visible in large window lists. Switching windows leaves unrelated, non-overlapping windows in place.
+
+### Glass and reliability
+
+- Light mode makes clipboard colours, verification codes, small labels, menu items, Quick Settings tiles and Home tabs easier to read.
+  Glass edges and frost stay consistent across display scales.
+- Glass recovers after a graphics device reset. Opening a panel over a still desktop shows the latest background.
+- Quitting Smooth with Liquid Glass enabled no longer leaves a graphics error in the Windows application log.
+- Rapid desktop changes are grouped into one refresh. Apps and taskbar pins update together.
+- A withdrawn update disappears after the next successful check.
+
+If you use `v0.7.1-liquid-glass.1`, quit Smooth and replace the executable manually from
+[this fork’s Releases](https://github.com/Aluokaking/smooth/releases). The .1 updater checks upstream Smooth.
+
 ## 0.7.1-liquid-glass.2
 
 ### Liquid Glass & Spotlight
